@@ -31,6 +31,7 @@ const ANCHORHOLD_ALLOWED_PROVIDER_IMAGE_HOSTS = new Set([
 ]);
 const ANCHORHOLD_ALLOWED_PROVIDER_LINK_HOSTS = new Set([
     'chub.ai',
+    'characterhub.org',
     'character-tavern.com',
     'charactertavern.com',
     'realm.risuai.net',
@@ -425,7 +426,7 @@ function inferCreatorHintFromLinks(links) {
             const hostname = url.hostname.replace(/^www\./, '').toLowerCase();
             const segments = url.pathname.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment));
 
-            if (hostname === 'chub.ai' && segments[0] === 'users' && segments[1]) return segments[1];
+            if ((hostname === 'chub.ai' || hostname === 'characterhub.org') && segments[0] === 'users' && segments[1]) return segments[1];
             if ((hostname === 'character-tavern.com' || hostname === 'charactertavern.com') && segments[0] === 'user' && segments[1]) return segments[1];
             if (hostname === 'sakura.fm' && segments[0] === 'u' && segments[1]) return segments[1];
             if (hostname === 'harpy.chat' && segments[0] === 'profile' && segments[1]) return segments[1];
@@ -435,6 +436,10 @@ function inferCreatorHintFromLinks(links) {
     }
 
     return '';
+}
+
+function hasUrl(text) {
+    return /https?:\/\//i.test(text);
 }
 
 function splitPostIntoEntries(lines) {
@@ -453,11 +458,20 @@ function splitPostIntoEntries(lines) {
         if (!line || /^>>\d+/.test(line)) continue;
 
         if (/^>[^>]/.test(line)) {
+            const text = trimText(line.replace(/^>\s*/, ''));
+            if (hasUrl(text)) {
+                // A quoted link belongs to the current card, not to a card named after its URL.
+                // It starts a new card only when the current one already ended its links.
+                const lines = current?.lines || [];
+                if (!current || (lines.some(hasUrl) && !hasUrl(lines[lines.length - 1]))) {
+                    flush();
+                    current = { title: '', lines: [] };
+                }
+                current.lines.push(text);
+                continue;
+            }
             flush();
-            current = {
-                title: trimText(line.replace(/^>\s*/, '')),
-                lines: [],
-            };
+            current = { title: text, lines: [] };
             continue;
         }
 
@@ -989,9 +1003,9 @@ function parseProviderUrl(url, fallbackName, fallbackCreator) {
     const segments = parsed.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
     if (!ANCHORHOLD_ALLOWED_PROVIDER_LINK_HOSTS.has(hostname)) return null;
 
-    if (hostname === 'chub.ai' && segments[0] === 'characters' && segments[1] && segments[2]) {
+    if ((hostname === 'chub.ai' || hostname === 'characterhub.org') && segments[0] === 'characters' && segments[1] && segments[2]) {
         const creator = segments[1];
-        const slug = segments.slice(2).join('/');
+        const slug = segments[2];
         const canonicalName = humanizeSlug(slug);
         return {
             service: 'chub',
@@ -1264,7 +1278,9 @@ function preferAnchorholdCard(left, right) {
 }
 
 function buildProviderBackedCard(provider, postInfo, linkIndex, embeddedMeta = null) {
-    const imageUrl = getPostPreviewImage(postInfo, linkIndex);
+    // Import needs an image URL, and Chub's own PNG also carries the card data.
+    const imageUrl = getPostPreviewImage(postInfo, linkIndex)
+        || (provider.service === 'chub' ? `https://avatars.charhub.io/avatars/${provider.fullPath}/chara_card_v2.png` : '');
     const boardTag = normalizeBoardTag(postInfo.board);
     const tags = dedupeStrings([boardTag, ...(embeddedMeta?.tags || [])]);
     const canonicalName = trimText(provider?.name);
@@ -1482,7 +1498,7 @@ async function extractCardsFromPost(postEl, options = {}) {
             ? parsedEntry.imageLinks
             : dedupeStrings([renderedImageUrl].filter(Boolean));
         const nonImageLinks = parsedEntry.nonImageLinks;
-        const fallbackName = trimText(entry.title) || inferFallbackName({ bodyText: combinedBodyText, quoteTitles, postId: headingInfo.postId }, entryIndex);
+        const fallbackName = trimText(entry.title) || inferFallbackName({ bodyText: parsedEntry.bodyText || combinedBodyText, quoteTitles: [], postId: headingInfo.postId });
         const creatorHint = inferCreatorHintFromLinks(nonImageLinks) || globalCreatorHint;
 
         const providerLinks = nonImageLinks.map((href, index) => ({

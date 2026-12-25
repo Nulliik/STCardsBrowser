@@ -99,3 +99,25 @@ test('Pygmalion requests the selected page', async () => {
     await source.searchPygmalionCharacters({ page: 2 });
     assert.match(body, /"page":1\b/);
 });
+
+test('4chan feed reads quoted links as links, not as card names', async () => {
+    const source = (await readFile(new URL('../src/services/apis/anchorholdLiveApi.js', import.meta.url), 'utf8'))
+        .replace(/^import .*$/gm, '')
+        .replace(/^/, 'const PROXY_TYPES = {}; const proxiedFetch = null; const extractCharacterDataFromPngArrayBuffer = null;\n')
+        + '\nexport { splitPostIntoEntries, parseEntryContent, parseProviderUrl };';
+    const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+    const url = 'https://chub.ai/characters/biguswigus/noelle-holiday-deltarune-b3024faffd5e';
+
+    const [only, ...rest] = api.splitPostIntoEntries([`>${url}`, 'Reindeer girl']).entries;
+    assert.equal(rest.length, 0);
+    assert.equal(only.title, '');
+    assert.deepEqual(api.parseEntryContent(only).nonImageLinks, [url]);
+    assert.equal(api.parseProviderUrl(url).name, 'Noelle Holiday Deltarune');
+    assert.equal(api.parseProviderUrl(url).creator, 'biguswigus');
+
+    const named = api.splitPostIntoEntries(['>Noelle', `>${url}`, '>https://files.catbox.moe/a.png', '>Kris', 'text']).entries;
+    assert.deepEqual(named.map(entry => [entry.title, entry.lines.length]), [['Noelle', 2], ['Kris', 1]]);
+
+    const old = api.parseProviderUrl('https://www.characterhub.org/characters/maker/hero-3761f57beedd/main');
+    assert.equal(old.fullPath, 'maker/hero-3761f57beedd');
+});
