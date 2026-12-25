@@ -49,7 +49,8 @@ export function loadSearchCollapsed() {
     } catch (error) {
         console.error('[CleanBotBrowser] Error loading search collapsed state:', error);
     }
-    return false;
+    // Same condition as the collapsible filters in main.css
+    return window.matchMedia('(max-width: 600px), (max-height: 500px)').matches;
 }
 
 // Save search collapsed state to localStorage

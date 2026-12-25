@@ -2986,6 +2986,23 @@ function setupCustomDropdown(container, state, filterType, extensionName, extens
 
 
 
+// Say how many loaded cards the Anti-Slop hide mode removed
+function updateAntiSlopHiddenCount(state, menuContent, extensionName, extension_settings) {
+    menuContent.querySelector('.bot-browser-anti-slop-hidden')?.remove();
+    const settings = extension_settings[extensionName] || {};
+    if (!settings.antiSlopEnabled || settings.antiSlopMode !== 'hide') return;
+
+    const unhidden = { [extensionName]: { ...settings, antiSlopMode: 'dim' } };
+    const hidden = applyClientSideFilters(state.currentCards || [], state, extensionName, unhidden)
+        .filter(card => card.antiSlopFlagged).length;
+    if (hidden === 0) return;
+
+    const note = document.createElement('div');
+    note.className = 'bot-browser-anti-slop-hidden';
+    note.textContent = `Anti-Slop hid ${hidden} card${hidden === 1 ? '' : 's'}`;
+    menuContent.querySelector('.bot-browser-results-count')?.after(note);
+}
+
 function renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings) {
     const gridContainer = menuContent.querySelector('.bot-browser-card-grid');
     if (!gridContainer) return;
@@ -2998,6 +3015,8 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
     const pageCards = state.queryMode === LIVE_QUERY_MODES.paged && Array.isArray(state.pageCacheView)
         ? state.pageCacheView
         : state.filteredCards.slice(startIndex, endIndex);
+
+    updateAntiSlopHiddenCount(state, menuContent, extensionName, extension_settings);
 
     // Create HTML for page cards
     const cardsHTML = createCardGrid(pageCards);

@@ -1,5 +1,7 @@
 import { loadCardChunk } from '../../services/cache.js';
-import { annotateAntiSlop, shouldScoreAntiSlop } from '../../services/antiSlop.js';
+import { annotateAntiSlop, rememberLoadedCard, shouldScoreAntiSlop } from '../../services/antiSlop.js';
+import { labelAntiSlop } from '../../services/cards.js';
+import { createAntiSlopBadgeHTML } from '../templates/templates.js';
 import { addToRecentlyViewed, isBookmarked, addBookmark, removeBookmark, isFavoriteCreator, toggleFavoriteCreator } from '../../storage/storage.js';
 import { buildDetailModalHTML } from '../templates/detailModal.js';
 import { prepareCardDataForModal } from '../../data/cardPreparation.js';
@@ -59,7 +61,10 @@ export async function showCardDetail(card, extensionName, extension_settings, st
     isOpeningModal = true;
 
     try {
-        let fullCard = await loadFullCard(card);
+        const loadedCard = await loadFullCard(card);
+        // A failed load returns the preview itself, which must not count as the full definition.
+        let fullCard = loadedCard === card ? card : { ...loadedCard, definitionLoaded: true };
+        rememberLoadedCard(card, fullCard);
 
         // Search results may only contain a source preview. Recalculate against
         // the hydrated card so signals such as the first message are not falsely
@@ -70,6 +75,7 @@ export async function showCardDetail(card, extensionName, extension_settings, st
                 ...fullCard,
                 ...annotateAntiSlop(fullCard, antiSlopSettings),
             };
+            updateGridAntiSlopLabel(card, antiSlopSettings);
         }
 
         // Fetch gallery images for Chub cards (non-blocking, parallel with favorites/follows prefetch)
@@ -121,6 +127,18 @@ export async function showCardDetail(card, extensionName, extension_settings, st
         isOpeningModal = false;
         throw error;
     }
+}
+
+// Replace the preview's label in the grid once the full card has been scored
+function updateGridAntiSlopLabel(card, settings) {
+    if (!card.id) return;
+    const labeled = labelAntiSlop(card, settings);
+    document.querySelectorAll(`.bot-browser-card-thumbnail[data-card-id="${CSS.escape(String(card.id))}"]`).forEach(tile => {
+        tile.querySelector('.bot-browser-anti-slop-badge')?.remove();
+        tile.querySelector('.bot-browser-card-image')?.insertAdjacentHTML('beforebegin', createAntiSlopBadgeHTML(labeled));
+        tile.classList.toggle('anti-slop-flagged', !!labeled.antiSlopFlagged);
+        tile.classList.toggle('anti-slop-dimmed', !!labeled.antiSlopFlagged);
+    });
 }
 
 async function loadFullCard(card) {

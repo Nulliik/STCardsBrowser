@@ -10,6 +10,24 @@ export function createCardGrid(cards, initialBatchSize = 50, startIndex = 0) {
     return cardsHTML;
 }
 
+export function createAntiSlopBadgeHTML(card) {
+    const antiSlopScore = typeof card.antiSlopScore === 'number' ? card.antiSlopScore : null;
+    const antiSlopReasons = [
+        ...(Array.isArray(card.antiSlopReasons) ? card.antiSlopReasons : []),
+        ...(Array.isArray(card.antiSlopMatchedRules) ? card.antiSlopMatchedRules : []),
+    ];
+    const previewNote = card.antiSlopPreview ? ' (full definition not loaded)' : '';
+    const antiSlopTitle = antiSlopReasons.length > 0
+        ? `Anti-Slop score ${antiSlopScore >= 0 ? '+' : ''}${antiSlopScore}: ${antiSlopReasons.join('; ')}`
+        : `Anti-Slop score ${antiSlopScore >= 0 ? '+' : ''}${antiSlopScore}`;
+    const antiSlopState = card.antiSlopFlagged ? 'review' : antiSlopScore < 0 ? 'clear' : 'neutral';
+    const antiSlopLabel = card.antiSlopFlagged ? 'Review' : antiSlopScore < 0 ? 'Clear' : 'Neutral';
+    const antiSlopIcon = card.antiSlopFlagged ? 'fa-triangle-exclamation' : antiSlopScore < 0 ? 'fa-shield-halved' : 'fa-circle-info';
+    return antiSlopScore !== null
+        ? `<div class="bot-browser-anti-slop-badge ${antiSlopState}" title="${escapeHTML(antiSlopTitle + previewNote)}"><i class="fa-solid ${antiSlopIcon}"></i><span>AS ${antiSlopLabel}</span></div>`
+        : '';
+}
+
 export function createCardHTML(card) {
     const imageUrl = card.avatar_url || card.image_url || '';
     const safeImageUrl = sanitizeImageUrl(imageUrl);
@@ -19,20 +37,7 @@ export function createCardHTML(card) {
     const cardId = escapeHTML(card.id || '');
     const isNsfw = card.possibleNsfw ? 'true' : 'false';
     const imageClass = safeImageUrl ? 'has-image' : 'image-load-failed';
-    const antiSlopScore = typeof card.antiSlopScore === 'number' ? card.antiSlopScore : null;
-    const antiSlopReasons = [
-        ...(Array.isArray(card.antiSlopReasons) ? card.antiSlopReasons : []),
-        ...(Array.isArray(card.antiSlopMatchedRules) ? card.antiSlopMatchedRules : []),
-    ];
-    const antiSlopTitle = antiSlopReasons.length > 0
-        ? `Anti-Slop score ${antiSlopScore >= 0 ? '+' : ''}${antiSlopScore}: ${antiSlopReasons.join('; ')}`
-        : `Anti-Slop score ${antiSlopScore >= 0 ? '+' : ''}${antiSlopScore}`;
-    const antiSlopState = card.antiSlopFlagged ? 'review' : antiSlopScore < 0 ? 'clear' : 'neutral';
-    const antiSlopLabel = card.antiSlopFlagged ? 'Review' : antiSlopScore < 0 ? 'Clear' : 'Neutral';
-    const antiSlopIcon = card.antiSlopFlagged ? 'fa-triangle-exclamation' : antiSlopScore < 0 ? 'fa-shield-halved' : 'fa-circle-info';
-    const antiSlopBadge = antiSlopScore !== null
-        ? `<div class="bot-browser-anti-slop-badge ${antiSlopState}" title="${escapeHTML(antiSlopTitle)}"><i class="fa-solid ${antiSlopIcon}"></i><span>AS ${antiSlopLabel}</span></div>`
-        : '';
+    const antiSlopBadge = createAntiSlopBadgeHTML(card);
 
     return `
         <div class="bot-browser-card-thumbnail ${card.antiSlopFlagged ? 'anti-slop-flagged' : ''} ${card.antiSlopFlagged && card.antiSlopDimmed ? 'anti-slop-dimmed' : ''}" data-card-id="${cardId}" data-nsfw="${isNsfw}">
@@ -340,8 +345,9 @@ export function createBrowserHeader(serviceDisplayName, searchValue, cardCountTe
             <button class="bot-browser-multi-select-toggle" title="Toggle Multi-Select Mode">
                 <i class="fa-solid fa-check-double"></i>
             </button>
-            <button class="bot-browser-toggle-search" title="Toggle Search">
+            <button class="bot-browser-toggle-search" title="Show or hide filters" aria-label="Show or hide filters">
                 <i class="fa-solid fa-chevron-${searchCollapsed ? 'down' : 'up'}"></i>
+                <i class="fa-solid fa-sliders"></i>
             </button>
             <button class="bot-browser-close">
                 <i class="fa-solid fa-times"></i>
@@ -668,8 +674,9 @@ export function createCollectionsBrowserHeader(sortBy = 'popular', cardCountText
                 <i class="fa-solid fa-arrow-left"></i>
             </button>
             <h3>JannyAI Collections</h3>
-            <button class="bot-browser-toggle-search" title="Toggle Search">
+            <button class="bot-browser-toggle-search" title="Show or hide filters" aria-label="Show or hide filters">
                 <i class="fa-solid fa-chevron-${searchCollapsed ? 'down' : 'up'}"></i>
+                <i class="fa-solid fa-sliders"></i>
             </button>
             <button class="bot-browser-close">
                 <i class="fa-solid fa-times"></i>

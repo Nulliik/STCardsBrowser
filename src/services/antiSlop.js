@@ -277,6 +277,38 @@ function hasLorebook(card, raw) {
         !!card.hasLorebook;
 }
 
+// Sources whose lists leave out greetings, examples, tags or the full description.
+const PREVIEW_SERVICES = new Set([
+    'anchorhold', 'anchorhold_live', 'botbooru', 'botify', 'character_tavern', 'chub', 'crushon', 'harpy',
+    'jannyai', 'joyland', 'pygmalion', 'risuai_realm', 'sakura', 'saucepan', 'spicychat', 'talkie',
+]);
+// These sites do not return the definition even for a single card.
+const HIDDEN_DEFINITION_SERVICES = new Set(['risuai_realm', 'saucepan']);
+const LOADED_CARD_LIMIT = 300;
+const loadedCards = new Map();
+
+function matchesService(card, services) {
+    return getServiceNames(card).some(name => services.has(name.replace(/_trending$/, '')));
+}
+
+function isPreviewCard(card) {
+    if (matchesService(card, HIDDEN_DEFINITION_SERVICES)) return true;
+    return !card.definitionLoaded && (!!card.chunk || matchesService(card, PREVIEW_SERVICES));
+}
+
+function getLoadedCardKey(card) {
+    return card?.id ? `${card.sourceService || card.service || ''}:${card.id}` : '';
+}
+
+// Keep opened cards, so the grid can score the full definition instead of the preview.
+export function rememberLoadedCard(card, fullCard) {
+    const key = getLoadedCardKey(card);
+    if (!key || !fullCard?.definitionLoaded) return;
+    loadedCards.delete(key);
+    loadedCards.set(key, fullCard);
+    if (loadedCards.size > LOADED_CARD_LIMIT) loadedCards.delete(loadedCards.keys().next().value);
+}
+
 function isPartialDefinition(raw) {
     return boolish(raw.partialDefinition ?? raw.partial_definition ?? raw.definition_locked ?? raw.metadata_only ?? raw.definition_metadata_only);
 }
@@ -383,7 +415,6 @@ function sourcePresetAdjustments(card, settings) {
         case 'sakura': {
             const messages = numberFrom(raw.messageCount, raw.message_count);
             const tags = Array.isArray(raw.tags) ? raw.tags.length : 0;
-            if (raw._truncated) add(2, 'Sakura truncated browse payload');
             if (messages >= 1000) add(-1.5, 'Sakura message history');
             if (String(raw.instructions || '').trim()) add(-1, 'Sakura instructions present');
             if (tags >= 6) add(-0.5, 'Sakura richer tagging');
@@ -397,7 +428,9 @@ function sourcePresetAdjustments(card, settings) {
 export function scoreAntiSlop(card, settings = {}) {
     const raw = card.raw || card;
     const reasons = [];
+    const positives = new Set();
     const matchedRules = [];
+    const preview = isPreviewCard(card);
     const tags = getTags(card);
     const normalizedTags = new Set(tags.map(tag => normalizeText(tag)));
     const creator = getCreator(card);
@@ -489,6 +522,7 @@ export function scoreAntiSlop(card, settings = {}) {
         raw.lorebook,
         raw.embedded_lorebook,
     ].filter(Boolean).join('\n'));
+    // Text in a preview says nothing about the size of the card.
     const tokenCount = Math.max(0, numberFrom(
         card.nTokens,
         card.tokenCount,
@@ -501,14 +535,15 @@ export function scoreAntiSlop(card, settings = {}) {
         raw.tokenTotal,
         raw.personalityTokenCount,
         raw.total_word_count ? Math.ceil(Number(raw.total_word_count) * 1.35) : 0,
-        inferredTokenCount,
+        preview ? 0 : inferredTokenCount,
     ));
     const hasExamples = examples.length > 0 || boolish(raw.hasExamples ?? raw.has_examples) || numberFrom(raw.example_count, raw.exampleCount, raw.mes_example_token_count, raw.example_dialogue_token_count) > 0;
     const exampleTokens = roughTokenCount(examples.join('\n\n'));
     const hasAltGreetings = altGreetings.length > 0 || boolish(raw.has_alternate_greetings ?? raw.hasAlternateGreetings) || numberFrom(raw.alternate_greetings_count, raw.alternateGreetingsCount) > 0 || normalizedTags.has('multiple greetings');
     const hasGreeting = firstMessage.length > 0 || hasAltGreetings || boolish(raw.has_first_message ?? raw.hasFirstMessage) || numberFrom(raw.greeting_char_count, raw.greetingLength, raw.greeting_length, raw.first_mes_token_count, raw.first_message_token_count) > 0;
     const lorebook = hasLorebook(card, raw);
-    const partialDefinition = isPartialDefinition(raw);
+    // Data missing from a preview is unknown, not absent, so it adds no risk.
+    const partialDefinition = preview || isPartialDefinition(raw);
     const ratingsHidden = !!(raw.ratingsDisabled ?? raw.ratings_disabled ?? raw.disable_ratings ?? raw.disableRatings ?? raw.rating_disabled ?? raw.hide_ratings ?? false);
     const verified = !!(raw.verified || raw.isVerified || raw.creator_verified || raw.is_creator_verified || String(raw.reviewState || '').trim().toLowerCase() === 'approved');
     const recommended = !!(raw.recommended || raw.is_recommended || raw.featured || raw.is_featured || raw.staff_pick);
@@ -517,7 +552,7 @@ export function scoreAntiSlop(card, settings = {}) {
     const imageNsfw = !!(raw.nsfw_image || raw.is_nsfw_image || raw.is_image_nsfw || raw.avatar_nsfw);
     let score = 0;
 
-    if (!lorebook && UNKNOWN_CREATORS.has(normalizedCreator)) {
+    if (!lorebook && UNKNOWN_CREATORS.has(normalizedCreator) && !(preview && ['', 'unknown'].includes(normalizedCreator))) {
         score += settings.antiSlopAnonymousCreatorScore;
         reasons.push('Unknown creator');
     } else if (!lorebook && isDisposableCreator(creator)) {
@@ -533,14 +568,14 @@ export function scoreAntiSlop(card, settings = {}) {
             reasons.push('Thin visible definition');
         }
     }
-    if (!lorebook && tags.length === 0) {
+    if (!lorebook && !preview && tags.length === 0) {
         score += settings.antiSlopNoTagsScore;
         reasons.push('No tags');
-    } else if (!lorebook && tags.length < settings.antiSlopFewTagsCount) {
+    } else if (!lorebook && !preview && tags.length < settings.antiSlopFewTagsCount) {
         score += settings.antiSlopFewTagsScore;
         reasons.push('Thin tagging');
     }
-    if (!partialDefinition && tokenCount > 0 && tokenCount < settings.antiSlopMinTokens) {
+    if ((preview || !partialDefinition) && tokenCount > 0 && tokenCount < settings.antiSlopMinTokens) {
         score += settings.antiSlopLowTokenScore;
         reasons.push('Low token count');
     }
@@ -611,12 +646,14 @@ export function scoreAntiSlop(card, settings = {}) {
     for (const adjustment of sourcePresetAdjustments(card, settings)) {
         score += adjustment.score;
         reasons.push(adjustment.reason);
+        if (adjustment.score < 0) positives.add(adjustment.reason);
     }
     for (const rule of parseAntiSlopRules(settings.antiSlopTagRules)) {
         if (rule.terms.every(term => matchesRuleTerm(card, normalizedSearchText, normalizedTags, term))) {
             score += rule.score;
             matchedRules.push(rule.label);
             reasons.push(rule.label);
+            if (rule.score < 0) positives.add(rule.label);
         }
     }
 
@@ -630,6 +667,7 @@ export function scoreAntiSlop(card, settings = {}) {
         'Verified or approved',
         'Featured by source',
         'Strong engagement',
+        ...positives,
     ]);
     const uniqueReasons = Array.from(new Set(reasons));
     return {
@@ -639,13 +677,15 @@ export function scoreAntiSlop(card, settings = {}) {
         positiveSignals: uniqueReasons.filter(reason => positiveSignalLabels.has(reason)).slice(0, 4),
         matchedRules: Array.from(new Set(matchedRules)),
         flagged: roundedScore >= settings.antiSlopThreshold,
+        preview,
     };
 }
 
 export function annotateAntiSlop(card, settings = {}) {
-    const result = scoreAntiSlop(card, settings);
+    const result = scoreAntiSlop(loadedCards.get(getLoadedCardKey(card)) || card, settings);
     return {
         ...card,
+        antiSlopPreview: result.preview,
         antiSlopScore: result.score,
         antiSlopReasons: result.reasons,
         antiSlopWarningReasons: result.warningReasons,
