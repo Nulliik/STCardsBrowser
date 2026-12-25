@@ -93,7 +93,7 @@ import {
 } from './services/corsProxy.js';
 
 // Extension version (from manifest.json)
-const EXTENSION_VERSION = '1.0.3';
+const EXTENSION_VERSION = '1.0.4';
 
 // Extension name and settings
 const extensionName = 'STCardsBrowser';

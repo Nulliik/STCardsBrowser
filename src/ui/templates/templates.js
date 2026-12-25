@@ -122,7 +122,7 @@ function formatCompact(num) {
     return String(Math.trunc(value));
 }
 
-export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.3') {
+export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.4') {
     return `
         <div class="bot-browser-header">
             <h3>STCardsBrowser <span style="font-size: 0.6em; font-weight: 400; color: rgba(255, 255, 255, 0.6);">v${escapeHTML(extensionVersion)}</span></h3>

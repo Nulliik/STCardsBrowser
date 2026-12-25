@@ -4,14 +4,15 @@
 
 > This is an independently maintained fork of BotBrowser. The legacy remote archive/iframe path has been removed. Third-party integrations can change or become unavailable; review the source and use the extension at your own discretion.
 
-## What's new in 1.0.3
+## What's new in 1.0.4
 
-- **SpicyChat integration:** browse without an account, search, filter by tags or creator, and navigate cached result pages.
-- **Full card imports:** load available definitions and original greetings when opening details or importing. Hidden definitions are clearly marked as partial imports; failed detail requests do not import incomplete previews.
-- **SpicyChat controls:** filter SFW/NSFW content or show only open definitions; sort by 24-hour trends, message count, rating, or date.
-- **Mobile navigation fix:** dynamic viewport sizing and safe-area padding keep the bottom action buttons clear of Android navigation, including browsers that report zero bottom inset.
-- **Import compatibility:** correctly match imported character filenames returned by SillyTavern.
-- **QuillGen key handling:** account keys are no longer added to card URLs; imports use an authorization header only for the QuillGen HTTPS origin.
+- **Sources repaired:** Pygmalion, RisuRealm, Wyvern trending, Character Tavern, Saucepan.ai, and Sakura.fm load again. Chub is requested directly from the browser. Backyard.ai was removed because the service shut down.
+- **SillyTavern proxy fix:** proxied searches now send SillyTavern's own CSRF token, which it requires; the token is never passed to other sites.
+- **Clear errors:** a source that fails to load shows the reason and a **Try again** button instead of "0 cards found".
+- **Better Anti-Slop:** visible cards are scored by their full text, including definition and greeting length and stock AI phrases. The default threshold is now 5.
+- **4chan /aicg/ feed:** repeated cards are merged, each Chub card shows its own image, and cards missed in some posts are listed.
+- **Phone layout:** search filters are collapsed by default on small screens.
+- **New Year decorations:** a garland and light snow appear from 20 December to 10 January and can be turned off in **Settings → Display**.
 
 ## Highlights
 
@@ -87,7 +88,7 @@ Follow a creator from any card's detail view to keep their work in one place. Th
 
 ## Anti-Slop signals
 
-Anti-Slop is an optional, explainable quality heuristic—not a verdict on a creator or character. It scores visible card metadata such as definition depth, greetings, examples, tags, source signals, and configured custom rules.
+Anti-Slop is an optional, explainable quality heuristic—not a verdict on a creator or character. It loads the cards on screen and scores their definition depth, greetings, examples, tags, stock AI phrases, source signals, and configured custom rules. Cards whose full text is unavailable are marked **AS ?**.
 
 - **Review** identifies cards that cross your warning threshold; you can dim or hide them.
 - **Clear** highlights cards with positive signals, such as examples, lorebooks, verified status, or strong engagement.
@@ -96,7 +97,7 @@ Anti-Slop is an optional, explainable quality heuristic—not a verdict on a cre
 
 ## Supported sources
 
-Available sources can change as third-party services evolve. The extension includes integrations for Chub, JannyAI, Character Tavern, Sakura.fm, Wyvern, CharaVault, Harpy.chat, RisuRealm, CrushOn.AI, Botify.ai, Joyland.ai, SpicyChat, Talkie AI, Saucepan.ai, MLPchag, Pygmalion, and selected archive/trending feeds.
+Available sources can change as third-party services evolve. The extension includes integrations for Chub, JannyAI, Character Tavern, Sakura.fm, Wyvern, CharaVault, Harpy.chat, RisuRealm, CrushOn.AI, Botify.ai, Joyland.ai, SpicyChat, Talkie AI, Saucepan.ai, MLPchag, Pygmalion, and selected archive/trending feeds. JannyAI and CrushOn.AI currently require a human check on their sites, so they may not load.
 
 ### SpicyChat
 
