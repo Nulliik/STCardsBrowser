@@ -1,6 +1,6 @@
 import { Fuse } from '../../../../../../lib.js';
 import { debounce, escapeHTML } from '../utils/utils.js';
-import { createBrowserHeader, createCardGrid, createCardHTML, createBottomActions, createBulkActionBar } from './templates/templates.js';
+import { createBrowserHeader, createCardGrid, createChubEmptyHTML, createCardHTML, createBottomActions, createBulkActionBar } from './templates/templates.js';
 import { getAllTags, getAllCreators, filterCards, sortCards, deduplicateCards, validateCardImages } from '../services/cards.js';
 import { checkVisibleCards } from './antiSlopCheck.js';
 import { loadFullCard } from './modals/detail.js';
@@ -609,7 +609,7 @@ async function loadCardsUntilTarget({ state, extensionName, extension_settings, 
 }
 
 function prefetchAppendBuffer({ state, extensionName, extension_settings, targetCount, loadMoreFunc, apiState }) {
-    if (!state || !apiState || apiState.isLoading || !apiState.hasMore) return;
+    if (!state || !apiState || apiState.isLoading || apiState.lastError || !apiState.hasMore) return;
     setTimeout(() => {
         if (apiState.isLoading || !apiState.hasMore || state.filteredCards.length >= targetCount) return;
         loadCardsUntilTarget({
@@ -1048,9 +1048,9 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
     state.currentService = serviceName;
     const isShellOpen = state.isRefreshing === true && Array.isArray(cards) && cards.length === 0;
 
-    // Detect if this is a live Chub API source (cards/lorebooks have isLiveChub flag)
+    // Chub is always live, also when its first request failed and there are no cards
     const isChubService = serviceName === 'chub' || serviceName === 'chub_lorebooks';
-    state.isLiveChub = isChubService && (isShellOpen || cards.some(c => c.isLiveChub));
+    state.isLiveChub = isChubService;
     state.isLorebooks = serviceName === 'chub_lorebooks';
 
     // Detect if this is JannyAI (always live API) - includes trending
@@ -1329,7 +1329,8 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
         const apiState = state.isLorebooks ? getChubLorebooksApiState() : getChubApiState();
         const loadMoreFunc = state.isLorebooks ? loadMoreChubLorebooks : loadMoreChubCards;
 
-        await loadCardsUntilTarget({
+        // Try once more after a passing failure, but do not press on when Chub refuses requests.
+        if (!/\b(?:403|429)\b|rate limited/i.test(apiState.lastError?.message || '')) await loadCardsUntilTarget({
             state,
             extensionName,
             extension_settings,
@@ -1504,7 +1505,8 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
                 loadMoreFunc,
                 apiState,
             }).then(({ error }) => {
-                if (error || !menuContent?.isConnected) return;
+                // The source loader may already be fetching the first page; it renders the result itself.
+                if (error || !menuContent?.isConnected || apiState.isLoading) return;
                 state.isRefreshing = false;
                 state.totalPages = Math.max(1, Math.ceil(state.filteredCards.length / cardsPerPage));
                 scheduleDeferredFilterRefresh(state, menuContent);
@@ -3021,7 +3023,11 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
     updateAntiSlopHiddenCount(state, menuContent, extensionName, extension_settings);
 
     // Create HTML for page cards
-    const cardsHTML = createCardGrid(pageCards);
+    const chubEmpty = state.isLiveChub && state.currentCards.length === 0;
+    const chubState = state.isLorebooks ? getChubLorebooksApiState() : getChubApiState();
+    const cardsHTML = chubEmpty
+        ? createChubEmptyHTML({ loading: state.isRefreshing || chubState.isLoading, error: chubState.lastError })
+        : createCardGrid(pageCards);
 
     // Create pagination HTML - for live APIs (Chub/JannyAI/CT/Wyvern) and trending, don't show total pages
     const chubApiState = state.isLorebooks ? getChubLorebooksApiState() : getChubApiState();
@@ -3081,7 +3087,26 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
     }
 
     // Set grid content
-    gridContainer.innerHTML = cardsHTML + paginationHTML;
+    gridContainer.innerHTML = cardsHTML + (chubEmpty ? '' : paginationHTML);
+
+    gridContainer.querySelector('.bot-browser-chub-retry')?.addEventListener('click', async () => {
+        const { currentService } = state;
+        state.isRefreshing = true;
+        renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings);
+        await loadCardsUntilTarget({
+            state,
+            extensionName,
+            extension_settings,
+            targetCount: cardsPerPage,
+            loadMoreFunc: state.isLorebooks ? loadMoreChubLorebooks : loadMoreChubCards,
+            apiState: chubState,
+        });
+        if (state.currentService !== currentService || !gridContainer.isConnected) return;
+        state.isRefreshing = false;
+        state.totalPages = Math.max(1, Math.ceil(state.filteredCards.length / cardsPerPage));
+        renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings);
+        refreshLiveResultsCount(menuContent, state, extensionName, extension_settings);
+    });
 
     checkVisibleCards({
         gridContainer,

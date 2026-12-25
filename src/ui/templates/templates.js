@@ -10,6 +10,22 @@ export function createCardGrid(cards, initialBatchSize = 50, startIndex = 0) {
     return cardsHTML;
 }
 
+// Chub's empty grid: still loading, failed (with a retry button) or really empty
+export function createChubEmptyHTML({ loading, error }) {
+    if (loading) {
+        return '<div class="bot-browser-no-results"><i class="fa-solid fa-spinner fa-spin"></i> Loading from Chub...</div>';
+    }
+    if (!error) return createCardGrid([]);
+    const code = String(error.message || error).slice(0, 300).match(/\b[45]\d\d\b/)?.[0];
+    const hint = code === '403'
+        ? 'Chub refused the request. This can happen with a VPN or after many requests in a row. Wait a few minutes and try again.'
+        : 'Check your connection and try again.';
+    return `<div class="bot-browser-no-results">
+        <p>Could not load Chub${code ? ` (error ${code})` : ''}. ${hint}</p>
+        <button type="button" class="bot-browser-chub-retry">Try again</button>
+    </div>`;
+}
+
 export function createAntiSlopBadgeHTML(card) {
     const antiSlopScore = typeof card.antiSlopScore === 'number' ? card.antiSlopScore : null;
     if (antiSlopScore !== null && card.antiSlopPreview && !card.antiSlopFlagged) {

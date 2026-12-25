@@ -121,3 +121,13 @@ test('4chan feed reads quoted links as links, not as card names', async () => {
     const old = api.parseProviderUrl('https://www.characterhub.org/characters/maker/hero-3761f57beedd/main');
     assert.equal(old.fullPath, 'maker/hero-3761f57beedd');
 });
+
+test('an empty Chub grid tells loading, failure and no results apart', async () => {
+    const source = (await readFile(new URL('../src/ui/templates/templates.js', import.meta.url), 'utf8')).replace(/^import .*$/gm, '');
+    const { createChubEmptyHTML } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}#chub`);
+    assert.match(createChubEmptyHTML({ loading: true, error: new Error('old') }), /Loading from Chub/);
+    const failed = createChubEmptyHTML({ loading: false, error: new Error('Forbidden by SillyTavern CORS Proxy (403)') });
+    assert.match(failed, /error 403/);
+    assert.match(failed, /bot-browser-chub-retry/);
+    assert.match(createChubEmptyHTML({ loading: false, error: null }), /No cards found/);
+});
