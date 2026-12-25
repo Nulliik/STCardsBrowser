@@ -16,13 +16,22 @@ export function createChubEmptyHTML({ loading, error }) {
         return '<div class="bot-browser-no-results"><i class="fa-solid fa-spinner fa-spin"></i> Loading from Chub...</div>';
     }
     if (!error) return createCardGrid([]);
-    const code = String(error.message || error).slice(0, 300).match(/\b[45]\d\d\b/)?.[0];
-    const hint = code === '403'
-        ? 'Chub refused the request. This can happen with a VPN or after many requests in a row. Wait a few minutes and try again.'
-        : 'Check your connection and try again.';
+    return createSourceErrorHTML('Chub', error);
+}
+
+// Say why a source did not load, with a retry button
+export function createSourceErrorHTML(name, error) {
+    const message = String(error?.message || error || '').slice(0, 300);
+    const code = message.match(/\b[45]\d\d\b/)?.[0];
+    let hint = 'Check your connection and try again.';
+    if (/human check/i.test(message)) hint = 'The site asks visitors to pass a human check, which the extension cannot do. Use the site itself for now.';
+    else if (code === '403') hint = 'The site refused the request. Wait a few minutes and try again.';
+    else if (code === '429') hint = 'Too many requests. Wait a few minutes and try again.';
+    else if (code?.startsWith('5')) hint = 'The site or the SillyTavern proxy has a problem. Try again later.';
     return `<div class="bot-browser-no-results">
-        <p>Could not load Chub${code ? ` (error ${code})` : ''}. ${hint}</p>
-        <button type="button" class="bot-browser-chub-retry">Try again</button>
+        <p>Could not load ${escapeHTML(name)}${code ? ` (error ${code})` : ''}. ${hint}</p>
+        ${message ? `<p><small>${escapeHTML(message)}</small></p>` : ''}
+        <button type="button" class="bot-browser-retry">Try again</button>
     </div>`;
 }
 

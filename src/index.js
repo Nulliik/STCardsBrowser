@@ -10,7 +10,7 @@ import { getRandomCard } from './services/cards.js';
 import { importCardToSillyTavern, importCharacterFile } from './services/import.js';
 import { showCardDetail, closeDetailModal, showImageLightbox } from './ui/modals/detail.js';
 import { createCardBrowser, refreshCardGrid } from './ui/browser.js';
-import { getOriginalMenuHTML, createBottomActions } from './ui/templates/templates.js';
+import { getOriginalMenuHTML, createBottomActions, createSourceErrorHTML } from './ui/templates/templates.js';
 import { SERVICE_ICON_URLS } from './ui/templates/serviceIcons.js';
 import { escapeHTML, sanitizeImageUrl, secureRandomInt } from './utils/utils.js';
 import { searchJannyCharacters, transformJannyCard, JANNYAI_TAGS } from './services/apis/jannyApi.js';
@@ -1774,7 +1774,16 @@ function setupSourceButtons(menu) {
             } catch (error) {
                 state.isRefreshing = false;
                 console.error('[CleanBotBrowser] Error loading source:', error);
-                toastr.error(`Failed to load ${sourceName}`);
+                const sourceLabel = button.querySelector('span')?.textContent.trim() || sourceName;
+                toastr.error(`Failed to load ${escapeHTML(sourceLabel)}`);
+
+                // The empty browser is already open, so explain the failure there
+                const grid = menu.querySelector('.bot-browser-card-grid');
+                if (!grid || state.view !== 'browser' || state.currentService !== sourceName) return;
+                grid.innerHTML = createSourceErrorHTML(sourceLabel, error);
+                grid.querySelector('.bot-browser-retry').addEventListener('click', () => button.click());
+                const count = menu.querySelector('.bot-browser-results-count');
+                if (count) count.textContent = '';
             }
         });
     });

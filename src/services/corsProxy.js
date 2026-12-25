@@ -539,14 +539,15 @@ export async function proxiedFetch(url, options = {}) {
             }
 
             if (response.status === 403) {
-                // Log response body for debugging
+                let humanCheck = false;
                 try {
                     const text = await response.clone().text();
                     debugWarn(`[CORS Proxy] ${PROXY_CONFIGS[proxyType].name} 403 response body:`, text.substring(0, 500));
+                    humanCheck = /<title>Just a moment/i.test(text);
                 } catch (e) {
                     debugWarn(`[CORS Proxy] Could not read 403 response body`);
                 }
-                const error = new Error(`Forbidden by ${PROXY_CONFIGS[proxyType].name} (403)`);
+                const error = new Error(`Forbidden by ${PROXY_CONFIGS[proxyType].name} (403${humanCheck ? ', human check' : ''})`);
                 errors.push({ proxy: proxyType, error });
                 debugWarn(`[CORS Proxy] ${PROXY_CONFIGS[proxyType].name} returned 403, trying next proxy`);
                 continue;

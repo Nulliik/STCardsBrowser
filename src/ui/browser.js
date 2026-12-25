@@ -3089,7 +3089,7 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
     // Set grid content
     gridContainer.innerHTML = cardsHTML + (chubEmpty ? '' : paginationHTML);
 
-    gridContainer.querySelector('.bot-browser-chub-retry')?.addEventListener('click', async () => {
+    gridContainer.querySelector('.bot-browser-retry')?.addEventListener('click', async () => {
         const { currentService } = state;
         state.isRefreshing = true;
         renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings);
