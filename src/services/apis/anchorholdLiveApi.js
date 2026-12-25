@@ -442,6 +442,12 @@ function hasUrl(text) {
     return /https?:\/\//i.test(text);
 }
 
+function hasCardLink(lines) {
+    const { imageLinks, nonImageLinks } = parseEntryContent({ lines });
+    return nonImageLinks.some((url) => parseProviderUrl(url))
+        || [...imageLinks, ...nonImageLinks].some((url) => isAllowedAnchorholdArtifactUrl(resolveCardArtifactUrl(url)));
+}
+
 function splitPostIntoEntries(lines) {
     const introLines = [];
     const entries = [];
@@ -486,6 +492,13 @@ function splitPostIntoEntries(lines) {
             introText: '',
             entries: [{ title: '', lines: introLines }],
         };
+    }
+
+    // The card can be linked before the first quote, such as ">Next Time" with plans for later.
+    const introHasSitePage = parseEntryContent({ lines: introLines }).nonImageLinks.some((url) => parseProviderUrl(url));
+    if (introHasSitePage || (hasCardLink(introLines) && !entries.some((entry) => hasCardLink(entry.lines)))) {
+        entries.unshift({ title: '', lines: introLines });
+        return { introText: '', entries };
     }
 
     return {
@@ -1212,6 +1225,18 @@ function shouldPreferCanonicalProviderName(provider) {
     ].includes(service);
 }
 
+// Cards made from a post's text alone only link back to the post
+function hasOwnCardLink(card) {
+    return normalizeComparableUrl(card?.download_url) !== normalizeComparableUrl(card?._anchorholdPostUrl);
+}
+
+// Reposts and updates of a card by the same creator
+function buildAnchorholdAuthorKey(card) {
+    const creator = normalizeComparableText(card?.creator);
+    const name = normalizeComparableText(card?.name);
+    return creator && creator !== 'unknown' && name ? `${creator}:${name}` : '';
+}
+
 function buildAnchorholdCanonicalKey(card) {
     const service = trimText(card?.service || card?.sourceService || 'anchorhold_live').toLowerCase();
     const fullPath = trimText(card?.fullPath);
@@ -1229,6 +1254,8 @@ function buildAnchorholdCanonicalKey(card) {
     if (service && fullPath) return `${service}:fullPath:${fullPath.toLowerCase()}`;
     if (service && path) return `${service}:path:${path.toLowerCase()}`;
     if (service && recordId && service !== 'anchorhold_live') return `${service}:id:${recordId.toLowerCase()}`;
+    // The same file is often posted again in later threads
+    if (downloadUrl && hasOwnCardLink(card)) return `anchorhold:download:${downloadUrl}`;
     if (postId && downloadUrl) return `anchorhold:post-download:${postId}:${downloadUrl}`;
     if (postId && externalCardUrl) return `anchorhold:post-url:${postId}:${externalCardUrl}`;
     if (externalCardUrl) return `anchorhold:url:${externalCardUrl}`;
@@ -1279,8 +1306,10 @@ function preferAnchorholdCard(left, right) {
 
 function buildProviderBackedCard(provider, postInfo, linkIndex, embeddedMeta = null) {
     // Import needs an image URL, and Chub's own PNG also carries the card data.
-    const imageUrl = getPostPreviewImage(postInfo, linkIndex)
-        || (provider.service === 'chub' ? `https://avatars.charhub.io/avatars/${provider.fullPath}/chara_card_v2.png` : '');
+    // A post can link several cards while showing only the first one's image.
+    const imageUrl = provider.service === 'chub'
+        ? `https://avatars.charhub.io/avatars/${provider.fullPath}/chara_card_v2.png`
+        : getPostPreviewImage(postInfo, linkIndex);
     const boardTag = normalizeBoardTag(postInfo.board);
     const tags = dedupeStrings([boardTag, ...(embeddedMeta?.tags || [])]);
     const canonicalName = trimText(provider?.name);
@@ -1576,7 +1605,9 @@ async function extractCardsFromPost(postEl, options = {}) {
         cards.push(...entryCards);
     }
 
-    return cards;
+    // Comments around the links of a post are not cards of their own
+    const linkedCards = cards.filter((card) => card.service !== 'anchorhold_live' || hasOwnCardLink(card));
+    return linkedCards.length > 0 ? linkedCards : cards;
 }
 
 async function fetchAnchorholdPageCards(feedPageNumber) {
@@ -1656,6 +1687,7 @@ export async function browseAnchorholdLive(options = {}) {
 
     const collected = [];
     const seen = new Set();
+    const seenByAuthor = new Map();
     let scannedPages = 0;
 
     const pageNumbers = [];
@@ -1692,6 +1724,12 @@ export async function browseAnchorholdLive(options = {}) {
             if (hideNsfw && card?.possibleNsfw) continue;
             if (!matchesCreator(card, creatorQuery)) continue;
             if (!matchesSearch(card, search)) continue;
+
+            // Two different pages on a card site stay separate, even with the same name.
+            const authorKey = buildAnchorholdAuthorKey(card);
+            const isSitePage = card.service !== 'anchorhold_live';
+            if (authorKey && seenByAuthor.has(authorKey) && !(isSitePage && seenByAuthor.get(authorKey))) continue;
+            if (authorKey) seenByAuthor.set(authorKey, isSitePage);
 
             seen.add(key);
             collected.push(card);

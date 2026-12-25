@@ -104,7 +104,7 @@ test('4chan feed reads quoted links as links, not as card names', async () => {
     const source = (await readFile(new URL('../src/services/apis/anchorholdLiveApi.js', import.meta.url), 'utf8'))
         .replace(/^import .*$/gm, '')
         .replace(/^/, 'const PROXY_TYPES = {}; const proxiedFetch = null; const extractCharacterDataFromPngArrayBuffer = null;\n')
-        + '\nexport { splitPostIntoEntries, parseEntryContent, parseProviderUrl };';
+        + '\nexport { splitPostIntoEntries, parseEntryContent, parseProviderUrl, buildAnchorholdCanonicalKey };';
     const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
     const url = 'https://chub.ai/characters/biguswigus/noelle-holiday-deltarune-b3024faffd5e';
 
@@ -117,6 +117,15 @@ test('4chan feed reads quoted links as links, not as card names', async () => {
 
     const named = api.splitPostIntoEntries(['>Noelle', `>${url}`, '>https://files.catbox.moe/a.png', '>Kris', 'text']).entries;
     assert.deepEqual(named.map(entry => [entry.title, entry.lines.length]), [['Noelle', 2], ['Kris', 1]]);
+
+    const later = api.splitPostIntoEntries(['Horny nun', `Char: ${url}`, '>Next Time', 'Dorothy']).entries;
+    assert.deepEqual(later.map(entry => entry.title), ['', 'Next Time']);
+    assert.deepEqual(api.parseEntryContent(later[0]).nonImageLinks, [url]);
+
+    // The same file in two posts is one card; posts without a file stay apart.
+    const key = (post, download) => api.buildAnchorholdCanonicalKey({ service: 'anchorhold_live', _anchorholdPostId: post, _anchorholdPostUrl: `https://8chan.moe/ais/res/${post}.html`, download_url: download });
+    assert.equal(key('1', 'https://files.catbox.moe/a.png'), key('2', 'https://files.catbox.moe/a.png'));
+    assert.notEqual(key('1', 'https://8chan.moe/ais/res/1.html'), key('2', 'https://8chan.moe/ais/res/2.html'));
 
     const old = api.parseProviderUrl('https://www.characterhub.org/characters/maker/hero-3761f57beedd/main');
     assert.equal(old.fullPath, 'maker/hero-3761f57beedd');
