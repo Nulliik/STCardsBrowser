@@ -80,6 +80,7 @@ import {
     fetchSakuraFavorites, fetchCrushonLikes
 } from './services/authManager.js';
 import { loadFavoriteCreatorsFeed, checkFavoriteCreatorUpdates } from './services/favoriteCreators.js';
+import { updateNewYearDecorations } from './ui/newYear.js';
 import { antiSlopDefaults, migrateAntiSlopSettings } from './services/antiSlop.js';
 import {
     buildProxyUrl,
@@ -320,6 +321,7 @@ const defaultSettings = {
     cardsPerPage: 50,
     blurCards: false,
     blurNsfw: false,
+    newYearDecorations: true,
     hideNsfw: false,
     trackStats: true,
     tagBlocklist: [],
@@ -413,10 +415,12 @@ function loadSettings() {
     initAuthFromSettings(settings, setHarpyUserToken);
 }
 
-// Apply blur setting to all card images
+// Apply the image blur and seasonal decoration settings
 function applyBlurSetting() {
     const menu = document.getElementById('bot-browser-menu');
     if (!menu) return;
+
+    updateNewYearDecorations(menu, extension_settings[extensionName].newYearDecorations);
 
     const blurEnabled = extension_settings[extensionName].blurCards;
     const blurNsfwEnabled = extension_settings[extensionName].blurNsfw;
@@ -2208,6 +2212,14 @@ function showSettingsModal() {
                         </div>
 
                         <div class="bb-setting-group">
+                            <label class="bb-checkbox">
+                                <input type="checkbox" id="bb-setting-new-year" ${settings.newYearDecorations ? 'checked' : ''}>
+                                <span>New Year Decorations</span>
+                            </label>
+                            <small>Garland and snow, shown only from 20 December to 10 January.</small>
+                        </div>
+
+                        <div class="bb-setting-group">
                             <label>Cards Per Page: <span id="bb-cards-per-page-value">${escapeHTML(settings.cardsPerPage)}</span></label>
                             <input type="range" id="bb-setting-cards-per-page" min="50" max="500" step="50" value="${escapeHTML(settings.cardsPerPage)}">
                         </div>
@@ -2689,6 +2701,7 @@ function showSettingsModal() {
         settings.cardsPerPage = parseInt(document.getElementById('bb-setting-cards-per-page').value);
         settings.blurCards = document.getElementById('bb-setting-blur-cards').checked;
         settings.blurNsfw = document.getElementById('bb-setting-blur-nsfw').checked;
+        settings.newYearDecorations = document.getElementById('bb-setting-new-year').checked;
         settings.hideNsfw = document.getElementById('bb-setting-hide-nsfw').checked;
 
         const blocklistText = document.getElementById('bb-setting-tag-blocklist').value;
