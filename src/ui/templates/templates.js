@@ -25,6 +25,7 @@ export function createSourceErrorHTML(name, error) {
     const code = message.match(/\b[45]\d\d\b/)?.[0];
     let hint = 'Check your connection and try again.';
     if (/human check/i.test(message)) hint = 'The site asks visitors to pass a human check, which the extension cannot do. Use the site itself for now.';
+    else if (/session expired/i.test(message)) hint = 'The SillyTavern session has expired. Refresh the page.';
     else if (code === '403') hint = 'The site refused the request. Wait a few minutes and try again.';
     else if (code === '429') hint = 'Too many requests. Wait a few minutes and try again.';
     else if (code?.startsWith('5')) hint = 'The site or the SillyTavern proxy has a problem. Try again later.';

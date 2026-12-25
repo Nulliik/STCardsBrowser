@@ -213,7 +213,7 @@ const SERVICE_PROXY_MAP = {
     wyvern: LOCAL_FIRST_PROXY_CHAIN,
     wyvern_trending: LOCAL_FIRST_PROXY_CHAIN,
 
-    // Chub allows cross-origin requests, but may refuse those sent by the SillyTavern server.
+    // Chub allows cross-origin requests, so no proxy is needed.
     chub: DIRECT_FIRST_PROXY_CHAIN,
     chub_gateway: DIRECT_FIRST_PROXY_CHAIN,
     chub_public: DIRECT_FIRST_PROXY_CHAIN,
@@ -379,7 +379,7 @@ export function buildProxyUrl(proxyType, targetUrl, options = {}) {
  */
 export function getProxyChainForService(service) {
     const chain = filterProxyChainBySettings(SERVICE_PROXY_MAP[service] || SERVICE_PROXY_MAP.default);
-    // The order in settings puts direct requests last, but Chub works best with them first.
+    // The order in settings puts direct requests last, but Chub does not need a proxy.
     return DIRECT_FIRST_SERVICES.has(service) && chain.includes(PROXY_TYPES.NONE)
         ? [PROXY_TYPES.NONE, ...chain.filter(proxyType => proxyType !== PROXY_TYPES.NONE)]
         : chain;
@@ -407,6 +407,18 @@ function withTimeout(fetchOptions, timeoutMs) {
  * @param {number} options.timeoutMs - Timeout in ms per attempt
  * @returns {Promise<Response>}
  */
+// SillyTavern refuses POST requests without its CSRF token, those to /proxy included
+let getSillyTavernHeaders = () => ({});
+export function setSillyTavernHeadersProvider(provider) {
+    getSillyTavernHeaders = provider;
+}
+
+function withCsrfToken(fetchOptions) {
+    const token = headersToObject(getSillyTavernHeaders())['X-CSRF-Token'];
+    if (!token || /^(?:GET|HEAD)$/i.test(fetchOptions.method || 'GET')) return fetchOptions;
+    return { ...fetchOptions, headers: { ...headersToObject(fetchOptions.headers), 'X-CSRF-Token': token } };
+}
+
 export async function proxiedFetch(url, options = {}) {
     const {
         service = 'default',
@@ -498,7 +510,7 @@ export async function proxiedFetch(url, options = {}) {
                 }
                 debugLog(`[CORS Proxy] Trying ${PROXY_CONFIGS[proxyType].name} for: ${url}`);
                 const fetchOptionsForProxy = proxyType === PROXY_TYPES.SILLYTAVERN
-                    ? directFetchOptions
+                    ? withCsrfToken(directFetchOptions)
                     : proxyFetchOptions;
                 const { fetchOptions: timedOptions, cleanup } = withTimeout(fetchOptionsForProxy, timeoutMs);
                 try {
@@ -539,15 +551,16 @@ export async function proxiedFetch(url, options = {}) {
             }
 
             if (response.status === 403) {
-                let humanCheck = false;
+                let reason = '';
                 try {
                     const text = await response.clone().text();
                     debugWarn(`[CORS Proxy] ${PROXY_CONFIGS[proxyType].name} 403 response body:`, text.substring(0, 500));
-                    humanCheck = /<title>Just a moment/i.test(text);
+                    if (/<title>Just a moment/i.test(text)) reason = ', human check';
+                    else if (/invalid csrf token/i.test(text)) reason = ', SillyTavern session expired';
                 } catch (e) {
                     debugWarn(`[CORS Proxy] Could not read 403 response body`);
                 }
-                const error = new Error(`Forbidden by ${PROXY_CONFIGS[proxyType].name} (403${humanCheck ? ', human check' : ''})`);
+                const error = new Error(`Forbidden by ${PROXY_CONFIGS[proxyType].name} (403${reason})`);
                 errors.push({ proxy: proxyType, error });
                 debugWarn(`[CORS Proxy] ${PROXY_CONFIGS[proxyType].name} returned 403, trying next proxy`);
                 continue;

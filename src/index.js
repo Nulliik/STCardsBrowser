@@ -89,6 +89,7 @@ import {
     getDefaultCorsProxySettings,
     normalizeCorsProxySettings,
     PROXY_TYPES,
+    setSillyTavernHeadersProvider,
 } from './services/corsProxy.js';
 
 // Extension version (from manifest.json)
@@ -412,6 +413,7 @@ function loadSettings() {
     const settings = extension_settings[extensionName];
     settings.corsProxySettings = normalizeCorsProxySettings(settings.corsProxySettings);
     configureCorsProxySettings(settings.corsProxySettings);
+    setSillyTavernHeadersProvider(getRequestHeaders);
     initAuthFromSettings(settings, setHarpyUserToken);
 }
 
