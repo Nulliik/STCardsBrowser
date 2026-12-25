@@ -213,11 +213,11 @@ const SERVICE_PROXY_MAP = {
     wyvern: LOCAL_FIRST_PROXY_CHAIN,
     wyvern_trending: LOCAL_FIRST_PROXY_CHAIN,
 
-    // Chub - avoid direct attempts to prevent noisy CORS console errors; proxies are required for many endpoints.
-    chub: LOCAL_FIRST_PROXY_CHAIN,
-    chub_gateway: LOCAL_FIRST_PROXY_CHAIN,
-    chub_public: LOCAL_FIRST_PROXY_CHAIN,
-    chub_trending: LOCAL_FIRST_PROXY_CHAIN,
+    // Chub allows cross-origin requests, but may refuse those sent by the SillyTavern server.
+    chub: DIRECT_FIRST_PROXY_CHAIN,
+    chub_gateway: DIRECT_FIRST_PROXY_CHAIN,
+    chub_public: DIRECT_FIRST_PROXY_CHAIN,
+    chub_trending: DIRECT_FIRST_PROXY_CHAIN,
 
     // RisuRealm - local proxy first, then the working public relay chain.
     risuai_realm: LOCAL_FIRST_PROXY_CHAIN,
@@ -284,6 +284,8 @@ const SERVICE_PROXY_MAP = {
     // Default fallback chain
     default: LOCAL_FIRST_PROXY_CHAIN
 };
+
+const DIRECT_FIRST_SERVICES = new Set(['chub', 'chub_gateway', 'chub_public', 'chub_trending']);
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
@@ -376,7 +378,11 @@ export function buildProxyUrl(proxyType, targetUrl, options = {}) {
  * @returns {string[]} Array of proxy types to try
  */
 export function getProxyChainForService(service) {
-    return filterProxyChainBySettings(SERVICE_PROXY_MAP[service] || SERVICE_PROXY_MAP.default);
+    const chain = filterProxyChainBySettings(SERVICE_PROXY_MAP[service] || SERVICE_PROXY_MAP.default);
+    // The order in settings puts direct requests last, but Chub works best with them first.
+    return DIRECT_FIRST_SERVICES.has(service) && chain.includes(PROXY_TYPES.NONE)
+        ? [PROXY_TYPES.NONE, ...chain.filter(proxyType => proxyType !== PROXY_TYPES.NONE)]
+        : chain;
 }
 
 function withTimeout(fetchOptions, timeoutMs) {
@@ -425,7 +431,7 @@ export async function proxiedFetch(url, options = {}) {
     const hasRequestSensitiveHeaders = hasSensitiveHeaders(requestHeaderObj);
     const hasCookieAuthHeaders = Object.keys(authHeaderObj).some((key) => /^cookie$/i.test(String(key || '').trim()));
 
-    let proxies = filterProxyChainBySettings(proxyChain || getProxyChainForService(service));
+    let proxies = proxyChain ? filterProxyChainBySettings(proxyChain) : getProxyChainForService(service);
     const allowPublicRelayFallback = isPublicRelayFallbackEnabled();
 
     if (!allowPublicRelayFallback) {
