@@ -18,13 +18,13 @@ const ANCHORHOLD_ALLOWED_ARTIFACT_HOSTS = new Set([
 const ANCHORHOLD_ALLOWED_PROVIDER_IMAGE_HOSTS = new Set([
     'avatars.charhub.io',
     'cards.character-tavern.com',
+    'ct-cards.storage.character-tavern.com',
     'image.jannyai.com',
     'ella.janitorai.com',
     'sv.risuai.xyz',
-    'cdn.saucepan.ai',
+    'saucepan.ai',
     'cdn.nd-api.com',
     'botbooru.com',
-    'backyard.ai',
     'app.wyvern.chat',
     'server.pygmalion.chat',
     'api.sakura.fm',
@@ -42,7 +42,6 @@ const ANCHORHOLD_ALLOWED_PROVIDER_LINK_HOSTS = new Set([
     'harpy.chat',
     'jannyai.com',
     'caibotlist.com',
-    'backyard.ai',
     'pygmalion.chat',
     'botify.ai',
     'joyland.ai',
@@ -1102,20 +1101,6 @@ function parseProviderUrl(url, fallbackName, fallbackCreator) {
             name: canonicalName || fallbackName,
             url: text,
         };
-    }
-
-    if (hostname === 'backyard.ai') {
-        const index = segments.findIndex((segment) => segment === 'character');
-        if (index >= 0 && segments[index + 1]) {
-            return {
-                service: 'backyard',
-                id: segments[index + 1],
-                groupId: segments[index + 1],
-                creator: fallbackCreator,
-                name: fallbackName || `Backyard ${segments[index + 1].slice(0, 8)}`,
-                url: text,
-            };
-        }
     }
 
     if (hostname === 'pygmalion.chat') {

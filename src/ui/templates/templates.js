@@ -180,10 +180,6 @@ export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.3') 
                     ${createServiceIconHTML('jannyai')}
                     <span>JannyAI</span>
                 </button>
-                <button class="bot-browser-source" data-source="backyard">
-                    ${createServiceIconHTML('backyard')}
-                    <span>Backyard.ai</span>
-                </button>
                 <button class="bot-browser-source" data-source="pygmalion">
                     ${createServiceIconHTML('pygmalion')}
                     <span>Pygmalion</span>
@@ -296,10 +292,6 @@ export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.3') 
                 <button class="bot-browser-source" data-source="wyvern_trending">
                     ${createServiceIconHTML('wyvern')}
                     <span>Wyvern Chat</span>
-                </button>
-                <button class="bot-browser-source" data-source="backyard_trending">
-                    ${createServiceIconHTML('backyard')}
-                    <span>Backyard.ai</span>
                 </button>
                 <button class="bot-browser-source" data-source="pygmalion_trending">
                     ${createServiceIconHTML('pygmalion')}

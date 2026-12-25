@@ -9,6 +9,7 @@ import { fetchQuillgenCard } from '../services/apis/quillgenApi.js';
 import { buildProxyUrl, filterProxyChainBySettings, PROXY_TYPES } from '../services/corsProxy.js';
 import { getPygmalionCharacter, transformFullPygmalionCharacter } from '../services/apis/pygmalionApi.js';
 import { getSakuraCharacter, transformFullSakuraCharacter } from '../services/apis/sakuraApi.js';
+import { hydrateCharacterTavernCard } from '../services/apis/characterTavernApi.js';
 import { getSaucepanCompanion, transformFullSaucepanCompanion } from '../services/apis/saucepanApi.js';
 import { getBotbooruPost, transformFullBotbooruPost } from '../services/apis/botbooruApi.js';
 import { getCrushonCharacter, transformFullCrushonCharacter } from '../services/apis/crushonApi.js';
@@ -408,22 +409,17 @@ async function importCharacter(card, extensionName, extension_settings, importSt
         return await importJannyAICard(card, extensionName, extension_settings, importStats);
     }
 
-    // Handle Character Tavern live API cards - full data is in _rawData
-    if (card.isCharacterTavern || card.sourceService === 'character_tavern_live') {
+    // Handle Character Tavern cards - search results only hold a preview, so load the full card first
+    if (card.isCharacterTavern || String(card.sourceService || '').startsWith('character_tavern_')) {
         console.log('[CleanBotBrowser] Importing Character Tavern card:', card.name);
-        return await importCharacterTavernCard(card, extensionName, extension_settings, importStats);
+        const fullCard = await hydrateCharacterTavernCard(card);
+        return await importApiCard(fullCard, extensionName, extension_settings, importStats, 'character_tavern', null, null);
     }
 
     // Handle Wyvern Chat cards - full data is in _rawData
     if (card.isWyvern || card.sourceService === 'wyvern_live' || card.service === 'wyvern') {
         console.log('[CleanBotBrowser] Importing Wyvern card:', card.name);
         return await importWyvernCard(card, extensionName, extension_settings, importStats);
-    }
-
-    // Handle Backyard.ai cards - full data is in _rawData
-    if (card.isBackyard || card.service === 'backyard' || card.sourceService === 'backyard' || card.sourceService === 'backyard_trending') {
-        console.log('[CleanBotBrowser] Importing Backyard.ai card:', card.name);
-        return await importBackyardCard(card, extensionName, extension_settings, importStats);
     }
 
     // Handle Pygmalion cards - need to fetch full data from API
@@ -441,7 +437,11 @@ async function importCharacter(card, extensionName, extension_settings, importSt
     // Handle Saucepan.ai cards
     if (card.isSaucepan || card.service === 'saucepan' || card.sourceService === 'saucepan') {
         console.log('[CleanBotBrowser] Importing Saucepan.ai card:', card.name);
-        return await importApiCard(card, extensionName, extension_settings, importStats, 'saucepan', getSaucepanCompanion, transformFullSaucepanCompanion);
+        const fullCard = { ...card, ...transformFullSaucepanCompanion(await getSaucepanCompanion(card.id)) };
+        if (!fullCard.definition_hydrated) {
+            toastr.warning('Saucepan only shows character definitions to signed-in users. Only the public description, tags, and image will be imported.', 'Saucepan: partial import');
+        }
+        return await importApiCard(fullCard, extensionName, extension_settings, importStats, 'saucepan', null, null);
     }
 
     // Handle BotBooru cards
@@ -491,9 +491,10 @@ async function importCharacter(card, extensionName, extension_settings, importSt
     // Determine which URL to use based on service
     let imageUrl;
 
-    // RisuAI Realm cards need special handling - use image_url (the realm.risuai.net URL)
-    if (card.service === 'risuai_realm' || card.sourceService === 'risuai_realm') {
-        imageUrl = card.image_url;
+    // RisuAI Realm artwork has no embedded card, so the definition is downloaded by character ID
+    const risuRealmId = getRisuRealmId(card);
+    if (risuRealmId) {
+        imageUrl = `https://realm.risuai.net/character/${risuRealmId}`;
     }
     // For Chub cards and cards with Chub avatars, prioritize avatar_url
     else if (card.service === 'chub' || card.sourceService === 'chub' || card.isLiveChub ||
@@ -763,73 +764,11 @@ async function importJannyAICard(card, extensionName, extension_settings, import
     return trackImport(extensionName, extension_settings, importStats, card, 'character');
 }
 
-// Import Character Tavern card - uses _rawData from API response
-async function importCharacterTavernCard(card, extensionName, extension_settings, importStats) {
-    console.log('[CleanBotBrowser] Importing Character Tavern card with embedded data');
-
-    const raw = card._rawData || {};
-
-    // Convert to Character Card V2 format
-    const characterData = {
-        spec: 'chara_card_v2',
-        spec_version: '2.0',
-        data: {
-            name: card.name || '',
-            description: raw.characterDefinition || '',
-            personality: raw.characterPersonality || '',
-            scenario: raw.characterScenario || '',
-            first_mes: raw.characterFirstMessage || '',
-            mes_example: raw.characterExampleMessages || '',
-            creator_notes: card.description || '',
-            system_prompt: raw.characterPostHistoryPrompt || '',
-            post_history_instructions: raw.characterPostHistoryPrompt || '',
-            creator: card.creator || '',
-            character_version: '1.0',
-            tags: card.tags || [],
-            alternate_greetings: raw.alternativeFirstMessage || [],
-            extensions: {
-                talkativeness: '0.5',
-                fav: false,
-                world: '',
-                depth_prompt: {
-                    prompt: '',
-                    depth: 4
-                }
-            }
-        }
-    };
-
-    console.log('[CleanBotBrowser] Character Tavern V2 card data:', characterData);
-
-    // Get the avatar image with proxy chain fallback
-    let imageBlob = await fetchImageWithProxyChain(card.avatar_url || card.image_url);
-
-    if (imageBlob) {
-        console.log('[CleanBotBrowser] ✓ Fetched Character Tavern avatar image');
-    } else {
-        // Use default avatar if image fetch failed
-        console.log('[CleanBotBrowser] Using default avatar for Character Tavern card');
-        const defaultAvatarResponse = await fetch(default_avatar);
-        imageBlob = await defaultAvatarResponse.blob();
-    }
-
-    // Encode character data as base64 to embed in PNG
-    const jsonString = JSON.stringify(characterData);
-    const base64Data = btoa(unescape(encodeURIComponent(jsonString)));
-
-    // Create PNG with embedded character data
-    const pngBlob = await createCharacterPNG(imageBlob, base64Data);
-    const fileName = card.name.replace(/[^a-z0-9]/gi, '_').toLowerCase() + '.png';
-    const file = new File([pngBlob], fileName, { type: 'image/png' });
-
-    // Import the character
-    await importCharacterFile(file);
-
-    toastr.success(`${card.name} imported successfully!`, '', { timeOut: 2000 });
-    console.log('[CleanBotBrowser] Character Tavern card imported successfully');
-
-    // Track import
-    return trackImport(extensionName, extension_settings, importStats, card, 'character');
+// Wyvern search returns the creator as a name, trending returns a profile object
+function getWyvernCreatorName(creator) {
+    if (!creator) return '';
+    if (typeof creator === 'string') return creator;
+    return creator.displayName || creator.username || creator.vanityUrl || '';
 }
 
 // Import Wyvern Chat card - uses _rawData from API response
@@ -889,7 +828,7 @@ async function importWyvernCard(card, extensionName, extension_settings, importS
             creator_notes: raw.creator_notes || card.creator_notes || '',
             system_prompt: raw.system_prompt || card.system_prompt || '',
             post_history_instructions: raw.post_history_instructions || card.post_history_instructions || '',
-            creator: raw.creator || card.creator || '',
+            creator: getWyvernCreatorName(raw.creator) || getWyvernCreatorName(card.creator),
             character_version: '1.0',
             tags: raw.tags || card.tags || [],
             alternate_greetings: raw.alternate_greetings || card.alternate_greetings || [],
@@ -940,77 +879,6 @@ async function importWyvernCard(card, extensionName, extension_settings, importS
 
     toastr.success(`${card.name} imported successfully!`, '', { timeOut: 2000 });
     console.log('[CleanBotBrowser] Wyvern card imported successfully');
-
-    // Track import
-    return trackImport(extensionName, extension_settings, importStats, card, 'character');
-}
-
-// Import Backyard.ai card - uses transformed data from detail modal
-async function importBackyardCard(card, extensionName, extension_settings, importStats) {
-    console.log('[CleanBotBrowser] Importing Backyard.ai card with embedded data');
-
-    // Convert to Character Card V2 format - card already has transformed data
-    const characterData = {
-        spec: 'chara_card_v2',
-        spec_version: '2.0',
-        data: {
-            name: card.name || '',
-            description: card.description || '',
-            personality: card.personality || '',
-            scenario: card.scenario || '',
-            first_mes: card.first_mes || '',
-            mes_example: card.mes_example || '',
-            creator_notes: card.creator_notes || '',
-            system_prompt: card.system_prompt || '',
-            post_history_instructions: card.post_history_instructions || '',
-            creator: card.creator || '',
-            character_version: card.character_version || '1.0',
-            tags: card.tags || [],
-            alternate_greetings: card.alternate_greetings || [],
-            character_book: card.character_book || undefined,
-            extensions: {
-                talkativeness: '0.5',
-                fav: false,
-                world: '',
-                depth_prompt: {
-                    prompt: '',
-                    depth: 4
-                },
-                backyard: card.extensions?.backyard || {
-                    id: card.id
-                }
-            }
-        }
-    };
-
-    console.log('[CleanBotBrowser] Backyard.ai V2 card data:', characterData);
-
-    // Get the avatar image with proxy chain fallback
-    let imageBlob = await fetchImageWithProxyChain(card.avatar_url || card.image_url);
-
-    if (imageBlob) {
-        console.log('[CleanBotBrowser] ✓ Fetched Backyard.ai avatar image');
-    } else {
-        // Use default avatar if image fetch failed
-        console.log('[CleanBotBrowser] Using default avatar for Backyard.ai card');
-        const defaultAvatarResponse = await fetch(default_avatar);
-        imageBlob = await defaultAvatarResponse.blob();
-    }
-
-    // Encode character data as base64 to embed in PNG
-    const jsonString = JSON.stringify(characterData);
-    const base64Data = btoa(unescape(encodeURIComponent(jsonString)));
-
-    // Create PNG with embedded character data
-    const pngBlob = await createCharacterPNG(imageBlob, base64Data);
-    const fileName = card.name.replace(/[^a-z0-9]/gi, '_').toLowerCase() + '.png';
-    const file = new File([pngBlob], fileName, { type: 'image/png' });
-
-    // Import the character
-    await importCharacterFile(file);
-
-    toastr.success(`${card.name} imported successfully!`, '', { timeOut: 2000 });
-    console.log('[CleanBotBrowser] Backyard.ai card imported successfully');
 
     // Track import
     return trackImport(extensionName, extension_settings, importStats, card, 'character');
@@ -1259,6 +1127,20 @@ async function importCardAsJSON(card) {
     console.log('[CleanBotBrowser] Character imported as JSON successfully');
 }
 
+// Get the RisuRealm character ID from a card, or '' when the card is from another source
+function getRisuRealmId(card) {
+    const isRisuRealm = card.isRisuRealm || [card.service, card.sourceService]
+        .some((service) => String(service || '').startsWith('risuai_realm'));
+    if (!isRisuRealm) return '';
+
+    const uuidPattern = /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i;
+    for (const value of [card.id, card.source_url, card.image_url]) {
+        const match = String(value || '').match(uuidPattern);
+        if (match) return match[0];
+    }
+    return '';
+}
+
 // Import RisuAI card - get JSON data and convert to V2 format with embedding
 async function importRisuAICard(uuid, card) {
     console.log('[CleanBotBrowser] Importing RisuAI card with UUID:', uuid);
@@ -1341,13 +1223,14 @@ async function embedRisuAICardData(cardData, originalCard = null) {
             scenario: cardData.scenario || cardData.data?.scenario || '',
             first_mes: cardData.firstMessage || cardData.first_mes || cardData.data?.first_mes || '',
             mes_example: cardData.exampleMessage || cardData.mes_example || cardData.data?.mes_example || '',
-            creator_notes: '',
+            creator_notes: cardData.creatorNotes || cardData.creator_notes || cardData.data?.creator_notes || originalCard?.creator_notes || '',
             system_prompt: cardData.systemPrompt || cardData.system_prompt || cardData.data?.system_prompt || '',
             post_history_instructions: cardData.postHistoryInstructions || cardData.post_history_instructions || cardData.data?.post_history_instructions || '',
             creator: cardData.creator || cardData.data?.creator || '',
             character_version: cardData.characterVersion || cardData.character_version || cardData.data?.character_version || '',
             tags: cardData.tags || cardData.data?.tags || [],
             alternate_greetings: cardData.alternateGreetings || cardData.alternate_greetings || cardData.data?.alternate_greetings || [],
+            character_book: cardData.character_book || cardData.data?.character_book || undefined,
             extensions: cardData.extensions || cardData.data?.extensions || {
                 talkativeness: '0.5',
                 fav: false,

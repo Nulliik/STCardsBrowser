@@ -1,7 +1,6 @@
 import { loadFavoriteCreators, updateFavoriteCreator } from '../storage/storage.js';
 import { searchChubCards, transformChubCard } from './apis/chubApi.js';
-import { searchCharacterTavern } from './apis/characterTavernApi.js';
-import { getBackyardUserProfile, transformBackyardCard, BACKYARD_SORT_TYPES } from './apis/backyardApi.js';
+import { getCharacterTavernAuthorProfile } from './apis/characterTavernApi.js';
 import { getPygmalionCharactersByOwner, transformPygmalionCard } from './apis/pygmalionApi.js';
 import { fetchWyvernCreatorCards } from './apis/wyvernApi.js';
 
@@ -9,7 +8,6 @@ function normalizeService(service = '') {
     const value = String(service || '').toLowerCase();
     if (value.includes('chub')) return 'chub';
     if (value.includes('character_tavern')) return 'character_tavern';
-    if (value.includes('backyard')) return 'backyard';
     if (value.includes('pygmalion')) return 'pygmalion';
     if (value.includes('wyvern')) return 'wyvern';
     return value || 'unknown';
@@ -42,17 +40,8 @@ export async function fetchFavoriteCreatorCards(favorite, options = {}) {
     }
 
     if (service === 'character_tavern') {
-        return await searchCharacterTavern({
-            query: creator,
-            limit,
-        });
-    }
-
-    if (service === 'backyard') {
-        const result = await getBackyardUserProfile(creator, {
-            sortBy: BACKYARD_SORT_TYPES.RECENT || BACKYARD_SORT_TYPES.POPULAR,
-        });
-        return (result.characters || []).map(transformBackyardCard);
+        const { cards } = await getCharacterTavernAuthorProfile(creator);
+        return cards.slice(0, limit);
     }
 
     if (service === 'pygmalion') {

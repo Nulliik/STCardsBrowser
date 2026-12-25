@@ -6,9 +6,9 @@ import { prepareCardDataForModal } from '../../data/cardPreparation.js';
 import { getChubCharacter, transformFullChubCharacter, getChubLorebook } from '../../services/apis/chubApi.js';
 import { fetchJannyCharacterDetails, transformFullJannyCharacter } from '../../services/apis/jannyApi.js';
 import { fetchRisuRealmCharacter, transformFullRisuRealmCharacter } from '../../services/apis/risuRealmApi.js';
-import { getBackyardCharacter, transformFullBackyardCharacter } from '../../services/apis/backyardApi.js';
 import { getPygmalionCharacter, transformFullPygmalionCharacter } from '../../services/apis/pygmalionApi.js';
 import { getSakuraCharacter, transformFullSakuraCharacter } from '../../services/apis/sakuraApi.js';
+import { hydrateCharacterTavernCard } from '../../services/apis/characterTavernApi.js';
 import { getSaucepanCompanion, transformFullSaucepanCompanion } from '../../services/apis/saucepanApi.js';
 import { getBotbooruPost, transformFullBotbooruPost } from '../../services/apis/botbooruApi.js';
 import { getCrushonCharacter, transformFullCrushonCharacter } from '../../services/apis/crushonApi.js';
@@ -127,6 +127,18 @@ async function loadFullCard(card) {
     let fullCard = card;
     const chunkService = card.sourceService || card.service;
 
+    // Character Tavern - checked before Chub because both use creator/name paths
+    if (!card.chunk && (card.isCharacterTavern || String(chunkService || '').startsWith('character_tavern'))) {
+        try {
+            fullCard = await hydrateCharacterTavernCard(card);
+            console.log('[CleanBotBrowser] Loaded full Character Tavern character:', fullCard.name);
+            return fullCard;
+        } catch (error) {
+            console.error('[CleanBotBrowser] Failed to load full Character Tavern character:', error);
+            // Fall through to return original card data
+        }
+    }
+
     const looksLikeChubCard = (card.isLiveChub) ||
         (card.service === 'chub') ||
         (card.sourceService === 'chub') ||
@@ -208,36 +220,6 @@ async function loadFullCard(card) {
             return fullCard;
         } catch (error) {
             console.error('[CleanBotBrowser] Failed to load full RisuRealm character:', error);
-            // Fall through to return original card data
-        }
-    }
-
-    // Backyard.ai live API cards
-    const looksLikeBackyardCard = (card.isBackyard) ||
-        (card.service === 'backyard') ||
-        (card.sourceService === 'backyard') ||
-        (card.sourceService === 'backyard_trending');
-
-    if (looksLikeBackyardCard && card.id && card.isLiveApi) {
-        try {
-            console.log('[CleanBotBrowser] Fetching full Backyard.ai character data for:', card.id);
-            const backyardData = await getBackyardCharacter(card.id);
-            const fullData = transformFullBackyardCharacter(backyardData);
-            // Preserve original card data if full data is empty
-            fullCard = {
-                ...card,
-                ...fullData,
-                // Keep original values if full data returned empty
-                name: fullData.name && fullData.name !== 'Unnamed' ? fullData.name : card.name,
-                avatar_url: fullData.avatar_url || card.avatar_url,
-                creator: fullData.creator && fullData.creator !== 'Unknown' ? fullData.creator : card.creator,
-                description: fullData.description || card.description,
-                isBackyard: true
-            };
-            console.log('[CleanBotBrowser] Loaded full Backyard.ai character data:', fullCard.name);
-            return fullCard;
-        } catch (error) {
-            console.error('[CleanBotBrowser] Failed to load full Backyard.ai character:', error);
             // Fall through to return original card data
         }
     }

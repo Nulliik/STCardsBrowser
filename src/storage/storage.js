@@ -339,7 +339,6 @@ export function toggleFavoriteCreator(card) {
             sourceService: card?.sourceService || card?.service || '',
             isLiveChub: !!card?.isLiveChub,
             isCharacterTavern: !!card?.isCharacterTavern,
-            isBackyard: !!card?.isBackyard,
             isPygmalion: !!card?.isPygmalion,
             isWyvern: !!card?.isWyvern,
             fullPath: card?.fullPath || '',

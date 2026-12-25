@@ -232,10 +232,6 @@ const SERVICE_PROXY_MAP = {
     // Hosted Character Archive frontend - usually CORS-enabled Flask, so try direct first.
     character_archive: DIRECT_FIRST_PROXY_CHAIN,
 
-    // Backyard.ai - local proxy first, then the working public relay chain.
-    backyard: LOCAL_FIRST_PROXY_CHAIN,
-    backyard_trending: LOCAL_FIRST_PROXY_CHAIN,
-
     // Pygmalion.chat - direct fetch often fails CORS; use proxies to avoid preflight errors in console.
     pygmalion: LOCAL_FIRST_PROXY_CHAIN,
     pygmalion_trending: LOCAL_FIRST_PROXY_CHAIN,
