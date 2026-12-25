@@ -3,8 +3,11 @@
 
 import { PROXY_TYPES, getAuthHeadersForService, proxiedFetch } from '../corsProxy.js';
 
-const BASE = 'https://api.saucepan.ai/api/v1';
-const CDN = 'https://cdn.saucepan.ai';
+const SITE = 'https://saucepan.ai';
+const BASE = `${SITE}/api/v1`;
+const BASE_V2 = `${SITE}/api/v2`;
+
+let searchNoticeShown = false;
 
 export let saucepanApiState = {
     offset: 0,
@@ -47,7 +50,7 @@ function getSaucepanAuthProxyConfig() {
 export function getSaucepanImageUrl(imageId, size = 'card') {
     const normalized = imageId?.id || imageId;
     if (!normalized) return '';
-    return `${CDN}/images/${normalized}/${size}`;
+    return `${SITE}/images/${normalized}/${size}`;
 }
 
 function getSaucepanUserAvatarUrl(user, size = 'card') {
@@ -275,6 +278,11 @@ function mapSort(sortBy) {
     }
 }
 
+// Saucepan tags are lowercase with underscores, for example slow_burn
+function toSaucepanTag(value) {
+    return String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+
 /**
  * Search Saucepan companions
  */
@@ -294,16 +302,32 @@ export async function searchSaucepanCompanions(options = {}) {
         minScenarioCount = null,
     } = options;
 
+    const signedIn = hasSaucepanAuthToken();
+    const text = String(search || '').trim();
+    const includedTags = (Array.isArray(tags) ? tags : []).map(toSaucepanTag).filter(Boolean);
+    let orderBy = sort;
+
+    // Guests get no text search results and may only sort by popularity or trending,
+    // so their search text is matched as a tag instead.
+    if (!signedIn) {
+        if (text) includedTags.push(toSaucepanTag(text));
+        if (!['popularity', 'trending'].includes(orderBy)) orderBy = 'popularity';
+        if ((text || orderBy !== sort) && !searchNoticeShown) {
+            searchNoticeShown = true;
+            globalThis.toastr?.info('Without an account, Saucepan can only be searched by tag and sorted by popularity.', 'Saucepan');
+        }
+    }
+
     const body = {
-        text_search: search,
-        tags: Array.isArray(tags) ? tags : [],
-        excluded_tags: Array.isArray(excludedTags) ? excludedTags : [],
+        text_search: signedIn && text ? text : null,
+        // Every inner list is an "any of these" group, and all groups must match
+        cnf_tags: matchAllTags ? includedTags.map((tag) => [tag]) : (includedTags.length > 0 ? [includedTags] : []),
+        excluded_tags: (Array.isArray(excludedTags) ? excludedTags : []).map(toSaucepanTag).filter(Boolean),
         limit,
         offset,
         sus: nsfw,
-        order_by: sort,
+        order_by: orderBy,
         asc: false,
-        match_all_tags: !!matchAllTags,
         hide_hidden_content: false
     };
 
@@ -323,7 +347,7 @@ export async function searchSaucepanCompanions(options = {}) {
         body.min_scenario_count = Number(minScenarioCount);
     }
 
-    if (sort === 'random') {
+    if (orderBy === 'random') {
         body.randomize = Date.now();
     }
 
@@ -340,6 +364,15 @@ export async function searchSaucepanCompanions(options = {}) {
     const data = await response.json();
 
     const companions = data.companions || [];
+
+    // Saucepan ignores tags it does not know and returns its full list, which would look like matches
+    const matchesTags = (companion) => body.cnf_tags.every((group) => (
+        group.some((tag) => (companion.tags || []).includes(tag))
+    ));
+    if (companions.length > 0 && !companions.some(matchesTags)) {
+        return { characters: [], total: 0, hasMore: false };
+    }
+
     const total = Number(data.total_count || data.total || data.count || 0);
     const numericLimit = Number(limit) || companions.length || 24;
     const numericTotal = Number(total) || 0;
@@ -358,7 +391,7 @@ export async function searchSaucepanCompanions(options = {}) {
  */
 export async function getSaucepanCompanion(id) {
     const hasAuthToken = hasSaucepanAuthToken();
-    const response = await proxiedFetch(`${BASE}/companion?id=${encodeURIComponent(id)}`, {
+    const response = await proxiedFetch(`${BASE_V2}/companions/${encodeURIComponent(id)}`, {
         service: 'saucepan',
         ...getSaucepanAuthProxyConfig(),
         fetchOptions: { method: 'GET', headers: { Accept: 'application/json' } },
@@ -485,7 +518,7 @@ export async function getSaucepanUserProfile(handle) {
  * Get companions by user handle
  */
 export async function getSaucepanUserCompanions(handle) {
-    const response = await proxiedFetch(`${BASE}/companions-of-user?handle=${encodeURIComponent(handle)}&hide_hidden_content=false`, {
+    const response = await proxiedFetch(`${BASE_V2}/users/${encodeURIComponent(handle)}/companions?hide_hidden_content=false`, {
         service: 'saucepan',
         fetchOptions: { method: 'GET', headers: { Accept: 'application/json' } }
     });
@@ -561,7 +594,7 @@ export async function getSaucepanCollection(collectionId) {
 
 export async function getSaucepanCollectionCompanions(collectionId, options = {}) {
     const { hideHiddenContent = false } = options;
-    const response = await proxiedFetch(`${BASE}/companions-in-group?group_id=${encodeURIComponent(collectionId)}&hide_hidden_content=${hideHiddenContent ? 'true' : 'false'}`, {
+    const response = await proxiedFetch(`${BASE_V2}/collections/${encodeURIComponent(collectionId)}/companions?hide_hidden_content=${hideHiddenContent ? 'true' : 'false'}`, {
         service: 'saucepan',
         fetchOptions: { method: 'GET', headers: { Accept: 'application/json' } },
     });
@@ -590,7 +623,7 @@ export async function getSaucepanCollectionParticipants(collectionId, options = 
 }
 
 export async function getSaucepanCollectionLorebooks(collectionId) {
-    const response = await proxiedFetch(`${BASE}/collections/${encodeURIComponent(collectionId)}/lorebooks`, {
+    const response = await proxiedFetch(`${BASE_V2}/collections/${encodeURIComponent(collectionId)}/lorebooks`, {
         service: 'saucepan',
         fetchOptions: { method: 'GET', headers: { Accept: 'application/json' } },
     });
@@ -618,7 +651,7 @@ export async function getSaucepanUserCollections(userId, view = 'public') {
  */
 function getImageUrl(image, size = 'card') {
     if (!image || !image.id) return '';
-    return `${CDN}/images/${image.id}/${size}`;
+    return `${SITE}/images/${image.id}/${size}`;
 }
 
 /**
@@ -1038,7 +1071,7 @@ export function transformFullSaucepanCompanion(companion) {
         companion.open_definition === true ? 'Definition visibility: public' : '',
         companion.open_definition === false && firstMes ? 'Closed-definition companion still exposes starting-scenario opener text through the authenticated companion payload.' : '',
         companion.definition_hydrated ? 'Definition endpoint hydrated with an authenticated Saucepan token.' : '',
-        companion.definition_requires_auth ? 'Open Definition exists on Saucepan, but greeting/example/system prompt fields require a Saucepan token in CleanBotBrowser settings.' : '',
+        companion.definition_requires_auth ? 'Saucepan shows the definition, greeting, and system prompt of this companion only to signed-in users, so they are not included.' : '',
         companion.definition_auth_error ? `Definition hydration note: ${companion.definition_auth_error}` : '',
         scenarios.length > 0 ? `Public starting scenarios: ${scenarios.length}` : '',
         scenarioTitles.length > 0 ? `Scenario titles: ${scenarioTitles.join(', ')}` : '',

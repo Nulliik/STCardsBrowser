@@ -30,7 +30,7 @@ const TEXT_KEYS = [
 export const antiSlopDefaults = {
     antiSlopEnabled: false,
     antiSlopMode: 'dim',
-    antiSlopThreshold: 10,
+    antiSlopThreshold: 5,
     antiSlopUseSourcePresets: true,
     antiSlopPresetWeight: 1,
     antiSlopShowBadges: true,
@@ -48,7 +48,7 @@ export const antiSlopDefaults = {
     antiSlopAnonymousCreatorScore: 4,
     antiSlopDisposableCreatorScore: 3,
     antiSlopMissingGreetingScore: 4,
-    antiSlopMissingExamplesScore: 2,
+    antiSlopMissingExamplesScore: 1,
     antiSlopMinExampleTokens: 80,
     antiSlopLowExampleScore: 2,
     antiSlopLongNameLength: 60,
@@ -67,6 +67,56 @@ export const antiSlopDefaults = {
     antiSlopPopularFavoritesBonus: 2,
     antiSlopTagRules: '',
 };
+
+// Defaults replaced by the second version of the scoring
+const OLD_DEFAULTS = { antiSlopThreshold: 10, antiSlopMissingExamplesScore: 2 };
+const SCORING_VERSION = 2;
+
+// Move saved settings to the current scoring, keeping values the user changed
+export function migrateAntiSlopSettings(settings) {
+    if (settings.antiSlopScoringVersion >= SCORING_VERSION) return false;
+    for (const [key, oldValue] of Object.entries(OLD_DEFAULTS)) {
+        if (settings[key] === undefined || Number(settings[key]) === oldValue) settings[key] = antiSlopDefaults[key];
+    }
+    settings.antiSlopScoringVersion = SCORING_VERSION;
+    return true;
+}
+
+// Phrases that pile up in unedited AI-written cards. One or two of them mean nothing.
+const AI_PHRASES = [
+    /shivers? (?:down|up|through)/, /barely above a whisper/, /testament to/, /tapestry/, /palpable/, /can't help but/,
+    /mischievous/, /\bglint/, /\bsparkl/, /mix(?:ture)? of/, /unspoken/, /air (?:is|was) thick|hung (?:thick|heavy)/,
+    /predatory/, /ministrations/, /stark contrast/, /ethereal/, /porcelain/, /symphony/, /kaleidoscope/, /\bozone\b/,
+    /breath (?:hitch|catch)/, /unwavering/, /a sense of/, /enigmatic/, /captivating/, /\bbeacon\b/, /\borbs\b/,
+];
+
+function countWords(text) {
+    const value = String(text || '');
+    // Chinese and Japanese have no spaces between words; a word is about two characters.
+    const dense = value.match(/[\u3040-\u30ff\u3400-\u9fff]/g)?.length || 0;
+    const spaced = value.replace(/[\u3040-\u30ff\u3400-\u9fff]/g, ' ').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length || 0;
+    return spaced + Math.round(dense / 2);
+}
+
+// Judge the text the model will actually read
+function textAdjustments(definition, greeting) {
+    const adjustments = [];
+    const words = countWords(definition);
+    const greetingWords = countWords(greeting);
+
+    if (words < 80) adjustments.push({ score: 5, reason: 'Almost no character definition' });
+    else if (words < 200) adjustments.push({ score: 3, reason: 'Thin character definition' });
+    else if (words >= 400 && words <= 6000) adjustments.push({ score: -2, reason: 'Detailed definition' });
+
+    if (greetingWords > 0 && greetingWords < 15) adjustments.push({ score: 4, reason: 'Placeholder first message' });
+    else if (greetingWords > 0 && greetingWords < 50) adjustments.push({ score: 2, reason: 'Short first message' });
+    else if (greetingWords >= 120) adjustments.push({ score: -1, reason: 'Developed first message' });
+
+    const text = `${definition}\n${greeting}`.toLowerCase().replaceAll('’', "'");
+    const phrases = AI_PHRASES.filter(phrase => phrase.test(text)).length;
+    if (phrases >= 3 && phrases / (words + greetingWords) >= 0.002) adjustments.push({ score: 2, reason: 'Stock AI phrases' });
+    return adjustments;
+}
 
 function normalizeText(value) {
     return String(value || '')
@@ -134,7 +184,7 @@ function boolish(value) {
 function roughTokenCount(text) {
     const clean = String(text || '').trim();
     if (!clean) return 0;
-    return Math.max(1, Math.round(clean.split(/\s+/).filter(Boolean).length * 0.75));
+    return Math.max(1, Math.round(countWords(clean) * 1.35));
 }
 
 function normalizeServiceName(value) {
@@ -277,6 +327,55 @@ function hasLorebook(card, raw) {
         !!card.hasLorebook;
 }
 
+// Sources whose lists leave out greetings, examples, tags or the full description.
+const PREVIEW_SERVICES = new Set([
+    'anchorhold', 'anchorhold_live', 'botbooru', 'botify', 'character_tavern', 'chub', 'crushon', 'harpy',
+    'jannyai', 'joyland', 'pygmalion', 'risuai_realm', 'sakura', 'saucepan', 'spicychat', 'talkie',
+]);
+// These sites do not return the definition even for a single card.
+const HIDDEN_DEFINITION_SERVICES = new Set(['risuai_realm', 'saucepan']);
+const LOADED_CARD_LIMIT = 600;
+const UNAVAILABLE_RETRY_MS = 5 * 60 * 1000;
+const loadedCards = new Map();
+const unavailableCards = new Map();
+
+function matchesService(card, services) {
+    return getServiceNames(card).some(name => services.has(name.replace(/_trending$/, '')));
+}
+
+function isPreviewCard(card) {
+    // SpicyChat creators can hide the definition of a card.
+    if (card.definitionVisible === false || matchesService(card, HIDDEN_DEFINITION_SERVICES)) return true;
+    return !card.definitionLoaded && (!!card.chunk || matchesService(card, PREVIEW_SERVICES));
+}
+
+function getLoadedCardKey(card) {
+    return card?.id ? `${card.sourceService || card.service || ''}:${card.id}` : '';
+}
+
+// Keep opened cards, so the grid can score the full definition instead of the preview.
+export function rememberLoadedCard(card, fullCard) {
+    const key = getLoadedCardKey(card);
+    if (!key || !fullCard?.definitionLoaded) return;
+    unavailableCards.delete(key);
+    loadedCards.delete(key);
+    loadedCards.set(key, fullCard);
+    if (loadedCards.size > LOADED_CARD_LIMIT) loadedCards.delete(loadedCards.keys().next().value);
+}
+
+// Do not ask for a card again right after its definition failed to load
+export function markCardUnavailable(card) {
+    unavailableCards.set(getLoadedCardKey(card), Date.now());
+}
+
+// True while the card can only be scored fairly after loading its full definition
+export function needsFullCard(card) {
+    const key = getLoadedCardKey(card);
+    if (!key || card.isLorebook || loadedCards.has(key)) return false;
+    if (Date.now() - (unavailableCards.get(key) || 0) < UNAVAILABLE_RETRY_MS) return false;
+    return isPreviewCard(card) && !matchesService(card, HIDDEN_DEFINITION_SERVICES);
+}
+
 function isPartialDefinition(raw) {
     return boolish(raw.partialDefinition ?? raw.partial_definition ?? raw.definition_locked ?? raw.metadata_only ?? raw.definition_metadata_only);
 }
@@ -383,7 +482,6 @@ function sourcePresetAdjustments(card, settings) {
         case 'sakura': {
             const messages = numberFrom(raw.messageCount, raw.message_count);
             const tags = Array.isArray(raw.tags) ? raw.tags.length : 0;
-            if (raw._truncated) add(2, 'Sakura truncated browse payload');
             if (messages >= 1000) add(-1.5, 'Sakura message history');
             if (String(raw.instructions || '').trim()) add(-1, 'Sakura instructions present');
             if (tags >= 6) add(-0.5, 'Sakura richer tagging');
@@ -397,7 +495,9 @@ function sourcePresetAdjustments(card, settings) {
 export function scoreAntiSlop(card, settings = {}) {
     const raw = card.raw || card;
     const reasons = [];
+    const positives = new Set();
     const matchedRules = [];
+    const preview = isPreviewCard(card);
     const tags = getTags(card);
     const normalizedTags = new Set(tags.map(tag => normalizeText(tag)));
     const creator = getCreator(card);
@@ -461,6 +561,11 @@ export function scoreAntiSlop(card, settings = {}) {
         raw.systemRole,
         raw.system_role,
     ]).join('\n\n');
+    const definition = uniqueTexts([
+        card.description, raw.description, card.personality, raw.personality, raw.persona, raw.appearance,
+        card.scenario, raw.scenario, raw.instruction, raw.instructions, card.systemPrompt, raw.system_prompt,
+        raw.systemRole, raw.system_role,
+    ]).join('\n\n');
     const normalizedSearchText = normalizeText([
         card.name,
         creator,
@@ -489,6 +594,7 @@ export function scoreAntiSlop(card, settings = {}) {
         raw.lorebook,
         raw.embedded_lorebook,
     ].filter(Boolean).join('\n'));
+    // Text in a preview says nothing about the size of the card.
     const tokenCount = Math.max(0, numberFrom(
         card.nTokens,
         card.tokenCount,
@@ -501,14 +607,17 @@ export function scoreAntiSlop(card, settings = {}) {
         raw.tokenTotal,
         raw.personalityTokenCount,
         raw.total_word_count ? Math.ceil(Number(raw.total_word_count) * 1.35) : 0,
-        inferredTokenCount,
+        preview ? 0 : inferredTokenCount,
     ));
     const hasExamples = examples.length > 0 || boolish(raw.hasExamples ?? raw.has_examples) || numberFrom(raw.example_count, raw.exampleCount, raw.mes_example_token_count, raw.example_dialogue_token_count) > 0;
     const exampleTokens = roughTokenCount(examples.join('\n\n'));
     const hasAltGreetings = altGreetings.length > 0 || boolish(raw.has_alternate_greetings ?? raw.hasAlternateGreetings) || numberFrom(raw.alternate_greetings_count, raw.alternateGreetingsCount) > 0 || normalizedTags.has('multiple greetings');
     const hasGreeting = firstMessage.length > 0 || hasAltGreetings || boolish(raw.has_first_message ?? raw.hasFirstMessage) || numberFrom(raw.greeting_char_count, raw.greetingLength, raw.greeting_length, raw.first_mes_token_count, raw.first_message_token_count) > 0;
     const lorebook = hasLorebook(card, raw);
-    const partialDefinition = isPartialDefinition(raw);
+    // A lorebook on its own has no character text to judge
+    const lorebookOnly = lorebook && (boolish(raw.isLorebook) || !firstMessage);
+    // Data missing from a preview is unknown, not absent, so it adds no risk.
+    const partialDefinition = preview || isPartialDefinition(raw);
     const ratingsHidden = !!(raw.ratingsDisabled ?? raw.ratings_disabled ?? raw.disable_ratings ?? raw.disableRatings ?? raw.rating_disabled ?? raw.hide_ratings ?? false);
     const verified = !!(raw.verified || raw.isVerified || raw.creator_verified || raw.is_creator_verified || String(raw.reviewState || '').trim().toLowerCase() === 'approved');
     const recommended = !!(raw.recommended || raw.is_recommended || raw.featured || raw.is_featured || raw.staff_pick);
@@ -517,7 +626,7 @@ export function scoreAntiSlop(card, settings = {}) {
     const imageNsfw = !!(raw.nsfw_image || raw.is_nsfw_image || raw.is_image_nsfw || raw.avatar_nsfw);
     let score = 0;
 
-    if (!lorebook && UNKNOWN_CREATORS.has(normalizedCreator)) {
+    if (!lorebook && UNKNOWN_CREATORS.has(normalizedCreator) && !(preview && ['', 'unknown'].includes(normalizedCreator))) {
         score += settings.antiSlopAnonymousCreatorScore;
         reasons.push('Unknown creator');
     } else if (!lorebook && isDisposableCreator(creator)) {
@@ -533,14 +642,16 @@ export function scoreAntiSlop(card, settings = {}) {
             reasons.push('Thin visible definition');
         }
     }
-    if (!lorebook && tags.length === 0) {
+    if (!lorebook && !preview && tags.length === 0) {
         score += settings.antiSlopNoTagsScore;
         reasons.push('No tags');
-    } else if (!lorebook && tags.length < settings.antiSlopFewTagsCount) {
+    } else if (!lorebook && !preview && tags.length < settings.antiSlopFewTagsCount) {
         score += settings.antiSlopFewTagsScore;
         reasons.push('Thin tagging');
     }
-    if (!partialDefinition && tokenCount > 0 && tokenCount < settings.antiSlopMinTokens) {
+    // Some sites count only part of the card, so trust the loaded text if it is longer.
+    const fullTokenCount = preview ? tokenCount : Math.max(tokenCount, inferredTokenCount);
+    if ((preview || !partialDefinition) && tokenCount > 0 && fullTokenCount < settings.antiSlopMinTokens) {
         score += settings.antiSlopLowTokenScore;
         reasons.push('Low token count');
     }
@@ -608,15 +719,19 @@ export function scoreAntiSlop(card, settings = {}) {
         reasons.push('Strong engagement');
     }
 
-    for (const adjustment of sourcePresetAdjustments(card, settings)) {
+    const adjustments = sourcePresetAdjustments(card, settings);
+    if (!partialDefinition && !lorebookOnly) adjustments.unshift(...textAdjustments(definition, firstMessage));
+    for (const adjustment of adjustments) {
         score += adjustment.score;
         reasons.push(adjustment.reason);
+        if (adjustment.score < 0) positives.add(adjustment.reason);
     }
     for (const rule of parseAntiSlopRules(settings.antiSlopTagRules)) {
         if (rule.terms.every(term => matchesRuleTerm(card, normalizedSearchText, normalizedTags, term))) {
             score += rule.score;
             matchedRules.push(rule.label);
             reasons.push(rule.label);
+            if (rule.score < 0) positives.add(rule.label);
         }
     }
 
@@ -630,6 +745,7 @@ export function scoreAntiSlop(card, settings = {}) {
         'Verified or approved',
         'Featured by source',
         'Strong engagement',
+        ...positives,
     ]);
     const uniqueReasons = Array.from(new Set(reasons));
     return {
@@ -639,13 +755,16 @@ export function scoreAntiSlop(card, settings = {}) {
         positiveSignals: uniqueReasons.filter(reason => positiveSignalLabels.has(reason)).slice(0, 4),
         matchedRules: Array.from(new Set(matchedRules)),
         flagged: roundedScore >= settings.antiSlopThreshold,
+        preview,
     };
 }
 
 export function annotateAntiSlop(card, settings = {}) {
-    const result = scoreAntiSlop(card, settings);
+    const result = scoreAntiSlop(loadedCards.get(getLoadedCardKey(card)) || card, settings);
     return {
         ...card,
+        antiSlopPreview: result.preview,
+        antiSlopPending: needsFullCard(card),
         antiSlopScore: result.score,
         antiSlopReasons: result.reasons,
         antiSlopWarningReasons: result.warningReasons,

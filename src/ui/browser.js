@@ -1,7 +1,9 @@
 import { Fuse } from '../../../../../../lib.js';
 import { debounce, escapeHTML } from '../utils/utils.js';
-import { createBrowserHeader, createCardGrid, createCardHTML, createBottomActions, createBulkActionBar } from './templates/templates.js';
+import { createBrowserHeader, createCardGrid, createChubEmptyHTML, createCardHTML, createBottomActions, createBulkActionBar } from './templates/templates.js';
 import { getAllTags, getAllCreators, filterCards, sortCards, deduplicateCards, validateCardImages } from '../services/cards.js';
+import { checkVisibleCards } from './antiSlopCheck.js';
+import { loadFullCard } from './modals/detail.js';
 import { loadPersistentSearch, savePersistentSearch, loadSearchCollapsed, saveSearchCollapsed } from '../storage/storage.js';
 import {
     loadMoreChubCards, loadMoreChubLorebooks, getChubApiState, getChubLorebooksApiState, resetChubApiState, loadServiceIndex,
@@ -12,19 +14,17 @@ import {
 } from '../services/cache.js';
 import { searchWyvernCharacters, searchWyvernLorebooks, transformWyvernCard, transformWyvernLorebook } from '../services/apis/wyvernApi.js';
 import { searchJannyCharacters, transformJannyCard } from '../services/apis/jannyApi.js';
-import { searchCharacterTavern } from '../services/apis/characterTavernApi.js';
+import { searchCharacterTavern, getCharacterTavernTrending } from '../services/apis/characterTavernApi.js';
 import {
     fetchChubTrending, transformChubTrendingCard, chubTrendingState, resetChubTrendingState,
     fetchWyvernTrending, transformWyvernTrendingCard, wyvernTrendingState, resetWyvernTrendingState,
-    fetchJannyTrending, transformJannyTrendingCard, jannyTrendingState, resetJannyTrendingState, loadMoreJannyTrending,
-    backyardTrendingState, loadMoreBackyardTrending
+    fetchJannyTrending, transformJannyTrendingCard, jannyTrendingState, resetJannyTrendingState, loadMoreJannyTrending
 } from '../services/apis/trendingApi.js';
 import {
     fetchRisuRealmTrending, transformRisuRealmCard, risuRealmApiState, resetRisuRealmState,
     searchRisuRealm, loadMoreRisuRealm
 } from '../services/apis/risuRealmApi.js';
 import { searchChubCards, transformChubCard } from '../services/apis/chubApi.js';
-import { searchBackyardCharacters, transformBackyardCard, backyardApiState, resetBackyardApiState, loadMoreBackyardCharacters, BACKYARD_SORT_TYPES } from '../services/apis/backyardApi.js';
 import { pygmalionApiState, resetPygmalionApiState, loadMorePygmalionCharacters, searchPygmalionCharacters, transformPygmalionCard, PYGMALION_SORT_TYPES } from '../services/apis/pygmalionApi.js';
 import { searchSakuraCharacters, transformSakuraCard, sakuraApiState, resetSakuraState } from '../services/apis/sakuraApi.js';
 import { searchSaucepanCompanions, transformSaucepanCard, saucepanApiState, resetSaucepanState } from '../services/apis/saucepanApi.js';
@@ -82,7 +82,6 @@ function getLiveProviderId(state) {
     if (state.isWyvern) return state.isWyvernLorebooks ? 'wyvern_lorebooks' : 'wyvern';
     if (state.isAnchorhold) return 'anchorhold';
     if (state.isRisuRealm) return 'risuai_realm';
-    if (state.isBackyard) return 'backyard';
     if (state.isPygmalion) return 'pygmalion';
     if (state.isSakura) return 'sakura';
     if (state.isSaucepan) return 'saucepan';
@@ -94,7 +93,7 @@ function getLiveProviderId(state) {
 
 function getLiveQueryMode(state) {
     if (isServerPagedProvider(state)) return LIVE_QUERY_MODES.paged;
-    if (state.isLiveChub || state.isAnchorhold || state.isBackyard || state.isPygmalion || state.isSakura || state.isCrushon || state.isHarpy) {
+    if (state.isLiveChub || state.isAnchorhold || state.isPygmalion || state.isSakura || state.isCrushon || state.isHarpy) {
         return LIVE_QUERY_MODES.append;
     }
     return null;
@@ -108,7 +107,7 @@ function getLiveQueryPageSize(state) {
     if (state.isSaucepan || state.isBotbooru || state.isSakura) return 24;
     if (state.isLiveChub) return 48;
     if (state.isAnchorhold) return ANCHORHOLD_BROWSER_PAGE_SIZE;
-    if (state.isBackyard || state.isCrushon || state.isHarpy) return 24;
+    if (state.isCrushon || state.isHarpy) return 24;
     if (state.isPygmalion || state.isWyvernTrending || state.isChubTrending) return 40;
     return DEFAULT_LIVE_PAGE_SIZE;
 }
@@ -300,7 +299,8 @@ async function fetchServerPagedProviderPage(state, pageNum, extensionName, exten
             isOC: state.ctAdvancedFilters?.isOC || undefined,
             minTokens: state.ctAdvancedFilters?.minTokens || undefined,
             maxTokens: state.ctAdvancedFilters?.maxTokens || undefined,
-            tags: state.ctAdvancedFilters?.tags || []
+            tags: state.ctAdvancedFilters?.tags || [],
+            sort: state.sortBy,
         });
         const apiState = getCharacterTavernApiState();
         return {
@@ -609,7 +609,7 @@ async function loadCardsUntilTarget({ state, extensionName, extension_settings, 
 }
 
 function prefetchAppendBuffer({ state, extensionName, extension_settings, targetCount, loadMoreFunc, apiState }) {
-    if (!state || !apiState || apiState.isLoading || !apiState.hasMore) return;
+    if (!state || !apiState || apiState.isLoading || apiState.lastError || !apiState.hasMore) return;
     setTimeout(() => {
         if (apiState.isLoading || !apiState.hasMore || state.filteredCards.length >= targetCount) return;
         loadCardsUntilTarget({
@@ -698,8 +698,6 @@ function refreshLiveResultsCount(menuContent, state, extensionName, extension_se
         text = `Browsing Chub API${nsfwText}${loadingText}`;
     } else if (state.isAnchorhold) {
         text = `Browsing 4chan - /aicg/${nsfwText}${loadingText}`;
-    } else if (state.isBackyard) {
-        text = `Browsing Backyard.ai${nsfwText}${loadingText}`;
     } else if (state.isPygmalion) {
         text = `Browsing Pygmalion${nsfwText}${loadingText}`;
     } else if (state.isSakura) {
@@ -811,12 +809,6 @@ function createAllSourcesLiveSearchTasks({ query, hideNsfw }) {
             tags: includedTags,
             hideNsfw,
         }).then(result => withSource((result.results || []).map(transformWyvernCard), 'wyvern'))),
-        task('Backyard.ai', () => searchBackyardCharacters({
-            search: text || includedTags.join(' '),
-            sortBy: BACKYARD_SORT_TYPES.POPULAR,
-            type: hideNsfw ? 'sfw' : 'all',
-            tagNames: includedTags,
-        }).then(result => withSource((result.characters || []).map(transformBackyardCard), 'backyard'))),
         task('Pygmalion', () => searchPygmalionCharacters({
             query: text,
             orderBy: PYGMALION_SORT_TYPES.VIEWS,
@@ -1000,23 +992,8 @@ function startAllSourcesBackgroundHydration(state, menuContent, showCardDetailFu
             }))),
         },
         {
-            label: 'Backyard.ai',
-            load: () => searchBackyardCharacters({
-                sortBy: BACKYARD_SORT_TYPES.TRENDING,
-                type: hideNsfw ? 'sfw' : 'all',
-            }).then(result => (result.characters || []).map(card => ({
-                ...transformBackyardCard(card),
-                sourceService: 'backyard',
-                isLiveApi: true,
-            }))),
-        },
-        {
             label: 'Character Tavern',
-            load: () => searchCharacterTavern({
-                sort: 'trending',
-                nsfw: !hideNsfw,
-                limit: 30,
-            }).then(cards => cards.map(card => ({
+            load: () => getCharacterTavernTrending().then(cards => cards.map(card => ({
                 ...card,
                 sourceService: 'character_tavern',
                 isLiveApi: true,
@@ -1071,9 +1048,9 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
     state.currentService = serviceName;
     const isShellOpen = state.isRefreshing === true && Array.isArray(cards) && cards.length === 0;
 
-    // Detect if this is a live Chub API source (cards/lorebooks have isLiveChub flag)
+    // Chub is always live, also when its first request failed and there are no cards
     const isChubService = serviceName === 'chub' || serviceName === 'chub_lorebooks';
-    state.isLiveChub = isChubService && (isShellOpen || cards.some(c => c.isLiveChub));
+    state.isLiveChub = isChubService;
     state.isLorebooks = serviceName === 'chub_lorebooks';
 
     // Detect if this is JannyAI (always live API) - includes trending
@@ -1084,12 +1061,6 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
 
     // Detect if this is RisuRealm (live API) - includes trending
     state.isRisuRealm = serviceName === 'risuai_realm' || cards.some(c => c.isRisuRealm || c.service === 'risuai_realm' || c.sourceService === 'risuai_realm_trending');
-
-    // Detect if this is Backyard.ai (always live API)
-    state.isBackyard = serviceName === 'backyard' || cards.some(c => c.isBackyard || c.service === 'backyard');
-    if (state.isBackyard && serviceName === 'backyard') {
-        resetBackyardApiState();
-    }
 
     // Detect if this is Pygmalion.chat (always live API)
     state.isPygmalion = serviceName === 'pygmalion' || cards.some(c => c.isPygmalion || c.service === 'pygmalion');
@@ -1154,7 +1125,6 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
     state.isChubTrending = firstCard?.sourceService === 'chub_trending';
     state.isWyvernTrending = firstCard?.sourceService === 'wyvern_trending';
     state.isRisuRealmTrending = firstCard?.sourceService === 'risuai_realm_trending';
-    state.isBackyardTrending = firstCard?.sourceService === 'backyard_trending';
     state.isPygmalionTrending = firstCard?.sourceService === 'pygmalion_trending';
 
     // Deduplicate cards before storing, and preserve or add the source service name
@@ -1359,7 +1329,8 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
         const apiState = state.isLorebooks ? getChubLorebooksApiState() : getChubApiState();
         const loadMoreFunc = state.isLorebooks ? loadMoreChubLorebooks : loadMoreChubCards;
 
-        await loadCardsUntilTarget({
+        // Try once more after a passing failure, but do not press on when Chub refuses requests.
+        if (!/\b(?:403|429)\b|rate limited/i.test(apiState.lastError?.message || '')) await loadCardsUntilTarget({
             state,
             extensionName,
             extension_settings,
@@ -1534,7 +1505,8 @@ export async function createCardBrowser(serviceName, cards, state, extensionName
                 loadMoreFunc,
                 apiState,
             }).then(({ error }) => {
-                if (error || !menuContent?.isConnected) return;
+                // The source loader may already be fetching the first page; it renders the result itself.
+                if (error || !menuContent?.isConnected || apiState.isLoading) return;
                 state.isRefreshing = false;
                 state.totalPages = Math.max(1, Math.ceil(state.filteredCards.length / cardsPerPage));
                 scheduleDeferredFilterRefresh(state, menuContent);
@@ -1918,7 +1890,8 @@ function setupBrowserEventListeners(menuContent, state, extensionName, extension
                     isOC: state.ctAdvancedFilters?.isOC || undefined,
                     minTokens: state.ctAdvancedFilters?.minTokens || undefined,
                     maxTokens: state.ctAdvancedFilters?.maxTokens || undefined,
-                    tags: state.ctAdvancedFilters?.tags || []
+                    tags: state.ctAdvancedFilters?.tags || [],
+                    sort: state.sortBy
                 });
 
                 state.currentCards = cards;
@@ -2855,7 +2828,8 @@ function setupCustomDropdown(container, state, filterType, extensionName, extens
                             isOC: state.ctAdvancedFilters?.isOC || undefined,
                             minTokens: state.ctAdvancedFilters?.minTokens || undefined,
                             maxTokens: state.ctAdvancedFilters?.maxTokens || undefined,
-                            tags: state.ctAdvancedFilters?.tags || []
+                            tags: state.ctAdvancedFilters?.tags || [],
+                            sort: state.sortBy
                         });
 
                         state.currentCards = cards;
@@ -3016,6 +2990,23 @@ function setupCustomDropdown(container, state, filterType, extensionName, extens
 
 
 
+// Say how many loaded cards the Anti-Slop hide mode removed
+function updateAntiSlopHiddenCount(state, menuContent, extensionName, extension_settings) {
+    menuContent.querySelector('.bot-browser-anti-slop-hidden')?.remove();
+    const settings = extension_settings[extensionName] || {};
+    if (!settings.antiSlopEnabled || settings.antiSlopMode !== 'hide') return;
+
+    const unhidden = { [extensionName]: { ...settings, antiSlopMode: 'dim' } };
+    const hidden = applyClientSideFilters(state.currentCards || [], state, extensionName, unhidden)
+        .filter(card => card.antiSlopFlagged).length;
+    if (hidden === 0) return;
+
+    const note = document.createElement('div');
+    note.className = 'bot-browser-anti-slop-hidden';
+    note.textContent = `Anti-Slop hid ${hidden} card${hidden === 1 ? '' : 's'}`;
+    menuContent.querySelector('.bot-browser-results-count')?.after(note);
+}
+
 function renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings) {
     const gridContainer = menuContent.querySelector('.bot-browser-card-grid');
     if (!gridContainer) return;
@@ -3029,8 +3020,14 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
         ? state.pageCacheView
         : state.filteredCards.slice(startIndex, endIndex);
 
+    updateAntiSlopHiddenCount(state, menuContent, extensionName, extension_settings);
+
     // Create HTML for page cards
-    const cardsHTML = createCardGrid(pageCards);
+    const chubEmpty = state.isLiveChub && state.currentCards.length === 0;
+    const chubState = state.isLorebooks ? getChubLorebooksApiState() : getChubApiState();
+    const cardsHTML = chubEmpty
+        ? createChubEmptyHTML({ loading: state.isRefreshing || chubState.isLoading, error: chubState.lastError })
+        : createCardGrid(pageCards);
 
     // Create pagination HTML - for live APIs (Chub/JannyAI/CT/Wyvern) and trending, don't show total pages
     const chubApiState = state.isLorebooks ? getChubLorebooksApiState() : getChubApiState();
@@ -3047,8 +3044,6 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
         paginationHTML = createChubPaginationHTML(wyvernTrendingState.page, wyvernTrendingState.hasMore, false);
     } else if (state.isRisuRealmTrending) {
         paginationHTML = createChubPaginationHTML(risuRealmApiState.page, risuRealmApiState.hasMore, false);
-    } else if (state.isBackyardTrending) {
-        paginationHTML = createChubPaginationHTML(1, backyardTrendingState.hasMore, false);
     } else if (state.isPygmalionTrending) {
         paginationHTML = createChubPaginationHTML(pygmalionApiState.page, pygmalionApiState.hasMore, false);
     } else if (state.isLiveChub) {
@@ -3059,8 +3054,6 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
         paginationHTML = createChubPaginationHTML(ctApiState.page, ctApiState.hasMore, false);
     } else if (state.isWyvern) {
         paginationHTML = createChubPaginationHTML(wyvernApiState.page, wyvernApiState.hasMore, false);
-    } else if (state.isBackyard) {
-        paginationHTML = createChubPaginationHTML(1, backyardApiState.hasMore, false);
     } else if (state.isPygmalion) {
         paginationHTML = createChubPaginationHTML(pygmalionApiState.page, pygmalionApiState.hasMore, false);
     } else if (state.isRisuRealm) {
@@ -3094,7 +3087,34 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
     }
 
     // Set grid content
-    gridContainer.innerHTML = cardsHTML + paginationHTML;
+    gridContainer.innerHTML = cardsHTML + (chubEmpty ? '' : paginationHTML);
+
+    gridContainer.querySelector('.bot-browser-retry')?.addEventListener('click', async () => {
+        const { currentService } = state;
+        state.isRefreshing = true;
+        renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings);
+        await loadCardsUntilTarget({
+            state,
+            extensionName,
+            extension_settings,
+            targetCount: cardsPerPage,
+            loadMoreFunc: state.isLorebooks ? loadMoreChubLorebooks : loadMoreChubCards,
+            apiState: chubState,
+        });
+        if (state.currentService !== currentService || !gridContainer.isConnected) return;
+        state.isRefreshing = false;
+        state.totalPages = Math.max(1, Math.ceil(state.filteredCards.length / cardsPerPage));
+        renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings);
+        refreshLiveResultsCount(menuContent, state, extensionName, extension_settings);
+    });
+
+    checkVisibleCards({
+        gridContainer,
+        cards: pageCards,
+        settings: extension_settings[extensionName] || {},
+        loadFullCard,
+        onHidden: () => updateAntiSlopHiddenCount(state, menuContent, extensionName, extension_settings),
+    });
 
     // Attach card click listeners
     gridContainer.querySelectorAll('.bot-browser-card-thumbnail').forEach(cardEl => {
@@ -3131,8 +3151,6 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
         setupWyvernTrendingPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
     } else if (state.isRisuRealmTrending) {
         setupRisuRealmTrendingPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
-    } else if (state.isBackyardTrending) {
-        setupBackyardTrendingPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
     } else if (state.isPygmalionTrending) {
         setupPygmalionPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
     } else if (state.isLiveChub) {
@@ -3143,8 +3161,6 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
         setupCTPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
     } else if (state.isWyvern) {
         setupWyvernPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
-    } else if (state.isBackyard) {
-        setupBackyardPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
     } else if (state.isPygmalion) {
         setupPygmalionPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings);
     } else if (state.isRisuRealm) {
@@ -3631,87 +3647,6 @@ function setupRisuRealmTrendingPaginationListeners(gridContainer, state, menuCon
                     btn.innerHTML = action === 'next'
                         ? 'Next <i class="fa-solid fa-angle-right"></i>'
                         : '<i class="fa-solid fa-angle-left"></i> Previous';
-                }
-            }
-        });
-    });
-}
-
-function setupBackyardTrendingPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings) {
-    const pagination = gridContainer.querySelector('.bot-browser-pagination');
-    if (!pagination) return;
-
-    pagination.querySelectorAll('.bot-browser-pagination-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-            const action = btn.dataset.action;
-
-            if (action === 'next' && backyardTrendingState.hasMore) {
-                btn.disabled = true;
-                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Loading...';
-
-                try {
-                    console.log('[CleanBotBrowser] Loading more Backyard.ai trending');
-                    const result = await loadMoreBackyardTrending({
-                        type: extension_settings[extensionName].hideNsfw ? 'sfw' : 'all'
-                    });
-                    const cards = result.characters.map(card => ({
-                        ...transformBackyardCard(card),
-                        sourceService: 'backyard_trending',
-                        isTrending: true
-                    }));
-
-                    // Append new cards
-                    state.currentCards = [...state.currentCards, ...cards];
-                    state.filteredCards = applyClientSideFilters(state.currentCards, state, extensionName, extension_settings);
-                    state.currentPage = 1;
-                    state.totalPages = 1;
-
-                    renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings);
-                    console.log(`[CleanBotBrowser] Loaded ${cards.length} more Backyard.ai trending cards`);
-                } catch (error) {
-                    console.error('[CleanBotBrowser] Failed to load Backyard.ai trending:', error);
-                    toastr.error('Failed to load more cards');
-                } finally {
-                    btn.disabled = false;
-                    btn.innerHTML = 'Load More <i class="fa-solid fa-angle-right"></i>';
-                }
-            }
-        });
-    });
-}
-
-function setupBackyardPaginationListeners(gridContainer, state, menuContent, showCardDetailFunc, extensionName, extension_settings) {
-    const pagination = gridContainer.querySelector('.bot-browser-pagination');
-    if (!pagination) return;
-
-    pagination.querySelectorAll('.bot-browser-pagination-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-            const action = btn.dataset.action;
-
-            if (action === 'next' && backyardApiState.hasMore) {
-                btn.disabled = true;
-                btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Loading...';
-
-                try {
-                    console.log('[CleanBotBrowser] Loading more Backyard.ai cards');
-                    const cards = await loadMoreBackyardCharacters({
-                        type: extension_settings[extensionName].hideNsfw ? 'sfw' : 'all'
-                    });
-
-                    // Append new cards
-                    state.currentCards = [...state.currentCards, ...cards];
-                    state.filteredCards = applyClientSideFilters(state.currentCards, state, extensionName, extension_settings);
-                    state.currentPage = 1;
-                    state.totalPages = 1;
-
-                    renderPage(state, menuContent, showCardDetailFunc, extensionName, extension_settings);
-                    console.log(`[CleanBotBrowser] Loaded ${cards.length} more Backyard.ai cards`);
-                } catch (error) {
-                    console.error('[CleanBotBrowser] Failed to load more Backyard.ai cards:', error);
-                    toastr.error('Failed to load more cards');
-                } finally {
-                    btn.disabled = false;
-                    btn.innerHTML = 'Load More <i class="fa-solid fa-angle-right"></i>';
                 }
             }
         });

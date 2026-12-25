@@ -97,7 +97,7 @@ export async function searchPygmalionCharacters(options = {}) {
     }
 
     // API uses 0-indexed pages, our state uses 1-indexed
-    input.pageNumber = Math.max(0, Number(page || 1) - 1);
+    input.page = Math.max(0, Number(page || 1) - 1);
 
     if (Array.isArray(tagsNamesInclude) && tagsNamesInclude.length > 0) {
         input.tagsNamesInclude = tagsNamesInclude;

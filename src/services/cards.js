@@ -67,6 +67,16 @@ export function sortCards(cards, sortBy) {
     }
 }
 
+// Score a card and drop the result when its label would not be shown
+export function labelAntiSlop(card, settings) {
+    const scored = {
+        ...annotateAntiSlop(card, settings),
+        antiSlopDimmed: settings.antiSlopMode !== 'hide',
+    };
+    if (settings.antiSlopShowBadges || settings.antiSlopAlwaysShowLabels || scored.antiSlopFlagged) return scored;
+    return Object.fromEntries(Object.entries(scored).filter(([key]) => !key.startsWith('antiSlop')));
+}
+
 // Filter cards based on current filter state
 export function filterCards(cards, filters, fuse, extensionName, extension_settings) {
     let filteredCards = cards;
@@ -84,25 +94,7 @@ export function filterCards(cards, filters, fuse, extensionName, extension_setti
     }
 
     if (shouldScoreAntiSlop(settings)) {
-        filteredCards = filteredCards.map(card => {
-            const scored = {
-                ...annotateAntiSlop(card, settings),
-                antiSlopDimmed: !!(settings.antiSlopEnabled && settings.antiSlopMode !== 'hide'),
-            };
-            const shouldKeepLabel = settings.antiSlopShowBadges || settings.antiSlopAlwaysShowLabels || (settings.antiSlopEnabled && scored.antiSlopFlagged);
-            if (shouldKeepLabel) return scored;
-            const {
-                antiSlopScore,
-                antiSlopReasons,
-                antiSlopWarningReasons,
-                antiSlopPositiveSignals,
-                antiSlopMatchedRules,
-                antiSlopFlagged,
-                antiSlopDimmed,
-                ...unlabeled
-            } = scored;
-            return unlabeled;
-        });
+        filteredCards = filteredCards.map(card => labelAntiSlop(card, settings));
     }
 
     // Apply additional filters (tags, creator, NSFW, and Anti-Slop hide mode)

@@ -2,96 +2,23 @@
 // Fetches trending/popular characters from various sources
 
 import { proxiedFetch, CORS_PROXY } from '../corsProxy.js';
+import { getCharacterTavernTrending } from './characterTavernApi.js';
 import { getJannyAvatarUrl, getJannyCharactersByIds } from './jannyApi.js';
 import { htmlToPlainText } from '../../utils/utils.js';
 
 // ==================== CHARACTER TAVERN TRENDING ====================
 
-const CT_TRENDING_URL = 'https://character-tavern.com/api/homepage/cards?type=trending';
-
 /**
- * Fetch trending characters from Character Tavern
- * @param {Object} options - Fetch options
- * @returns {Promise<Object>} Trending results
+ * Fetch trending characters from Character Tavern (one page, no pagination)
+ * @returns {Promise<Array>} Cards in CleanBotBrowser format
  */
-export async function fetchCharacterTavernTrending(options = {}) {
-    const { page = 1 } = options;
-
-    // CT trending doesn't seem to support pagination based on the API response
-    const url = CT_TRENDING_URL;
-
-    console.log('[CleanBotBrowser] Fetching Character Tavern trending:', url);
-
-    const response = await proxiedFetch(url, {
-        service: 'character_tavern_trending',
-        fetchOptions: {
-            headers: {
-                'Accept': 'application/json'
-            }
-        }
-    });
-
-    if (!response.ok) {
-        throw new Error(`Character Tavern trending error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    console.log('[CleanBotBrowser] Character Tavern trending response:', data);
-
-    return {
-        hits: data.hits || [],
-        totalHits: data.totalHits || data.hits?.length || 0,
-        page: data.page || 1,
-        totalPages: data.totalPages || 1,
-        hasMore: (data.page || 1) < (data.totalPages || 1)
-    };
-}
-
-/**
- * Transform Character Tavern trending hit to CleanBotBrowser card format
- * @param {Object} hit - CT trending hit
- * @returns {Object} Card in CleanBotBrowser format
- */
-export function transformCharacterTavernTrendingCard(hit) {
-    const isNsfw = hit.isNSFW || (hit.tags || []).some(t => t.toLowerCase() === 'nsfw');
-    // Use cards subdomain like the live API (no CORS issues)
-    const imageUrl = hit.path ? `https://cards.character-tavern.com/${hit.path}.png` : '';
-
-    return {
-        id: hit.id,
-        name: hit.name || hit.inChatName || 'Unnamed',
-        creator: hit.author || '',
-        avatar_url: imageUrl,
-        image_url: `https://character-tavern.com/characters/${hit.path}`,
-        tags: hit.tags || [],
-        description: hit.characterDefinition || hit.pageDescription || hit.tagline || '',
-        website_description: hit.tagline || '',
-        tagline: hit.tagline || '',
-        desc_preview: (hit.tagline || '').substring(0, 150),
-        created_at: hit.createdAt ? new Date(hit.createdAt * 1000).toISOString() : null,
-        possibleNsfw: isNsfw,
-        // CT-specific fields
-        path: hit.path,
-        views: hit.views || 0,
-        downloads: hit.downloads || 0,
-        messages: hit.messages || 0,
-        likes: hit.likes || 0,
-        totalTokens: hit.totalTokens || 0,
-        hasLorebook: hit.hasLorebook || false,
-        isOC: hit.isOC || false,
-        // Character definition fields
-        first_message: hit.characterFirstMessage || '',
-        personality: hit.characterPersonality || '',
-        scenario: hit.characterScenario || '',
-        mes_example: hit.characterExampleMessages || '',
-        post_history_instructions: hit.characterPostHistoryPrompt || '',
-        alternate_greetings: hit.alternativeFirstMessage || [],
-        // Service identification
-        service: 'character_tavern',
+export async function fetchCharacterTavernTrending() {
+    const cards = await getCharacterTavernTrending();
+    return cards.map(card => ({
+        ...card,
         sourceService: 'character_tavern_trending',
-        isCharacterTavern: true,
         isTrending: true
-    };
+    }));
 }
 
 // ==================== CHUB TRENDING ====================
@@ -571,88 +498,4 @@ export function transformJannyTrendingCard(char) {
 function stripHtmlTags(html) {
     if (!html) return '';
     return htmlToPlainText(html);
-}
-
-// ==================== BACKYARD.AI TRENDING ====================
-
-import {
-    browseBackyardCharacters,
-    transformBackyardCard,
-    BACKYARD_SORT_TYPES,
-    backyardApiState,
-    resetBackyardApiState
-} from './backyardApi.js';
-
-// Re-export for convenience
-export { resetBackyardApiState, backyardApiState };
-
-// Backyard trending state
-export let backyardTrendingState = {
-    cursor: null,
-    hasMore: true,
-    isLoading: false
-};
-
-export function resetBackyardTrendingState() {
-    backyardTrendingState.cursor = null;
-    backyardTrendingState.hasMore = true;
-    backyardTrendingState.isLoading = false;
-}
-
-/**
- * Fetch trending characters from Backyard.ai
- * @param {Object} options - Fetch options
- * @returns {Promise<Object>} Trending results
- */
-export async function fetchBackyardTrending(options = {}) {
-    const { sortBy = BACKYARD_SORT_TYPES.TRENDING, type = 'all' } = options;
-
-    backyardTrendingState.isLoading = true;
-
-    try {
-        const result = await browseBackyardCharacters({
-            sortBy,
-            type,
-            cursor: backyardTrendingState.cursor
-        });
-
-        backyardTrendingState.cursor = result.nextCursor;
-        backyardTrendingState.hasMore = result.hasMore;
-        backyardTrendingState.isLoading = false;
-
-        console.log(`[CleanBotBrowser] Backyard.ai trending returned ${result.characters.length} characters`);
-
-        return {
-            characters: result.characters,
-            hasMore: result.hasMore
-        };
-    } catch (error) {
-        backyardTrendingState.isLoading = false;
-        throw error;
-    }
-}
-
-/**
- * Load more Backyard.ai trending characters
- */
-export async function loadMoreBackyardTrending(options = {}) {
-    if (!backyardTrendingState.hasMore || backyardTrendingState.isLoading) {
-        return { characters: [], hasMore: false };
-    }
-
-    return fetchBackyardTrending(options);
-}
-
-/**
- * Transform Backyard.ai character to trending card format
- * @param {Object} char - Backyard.ai character
- * @returns {Object} CleanBotBrowser card format
- */
-export function transformBackyardTrendingCard(char) {
-    const card = transformBackyardCard(char);
-    return {
-        ...card,
-        sourceService: 'backyard_trending',
-        isTrending: true
-    };
 }

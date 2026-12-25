@@ -18,19 +18,20 @@ const ANCHORHOLD_ALLOWED_ARTIFACT_HOSTS = new Set([
 const ANCHORHOLD_ALLOWED_PROVIDER_IMAGE_HOSTS = new Set([
     'avatars.charhub.io',
     'cards.character-tavern.com',
+    'ct-cards.storage.character-tavern.com',
     'image.jannyai.com',
     'ella.janitorai.com',
     'sv.risuai.xyz',
-    'cdn.saucepan.ai',
+    'saucepan.ai',
     'cdn.nd-api.com',
     'botbooru.com',
-    'backyard.ai',
     'app.wyvern.chat',
     'server.pygmalion.chat',
     'api.sakura.fm',
 ]);
 const ANCHORHOLD_ALLOWED_PROVIDER_LINK_HOSTS = new Set([
     'chub.ai',
+    'characterhub.org',
     'character-tavern.com',
     'charactertavern.com',
     'realm.risuai.net',
@@ -42,7 +43,6 @@ const ANCHORHOLD_ALLOWED_PROVIDER_LINK_HOSTS = new Set([
     'harpy.chat',
     'jannyai.com',
     'caibotlist.com',
-    'backyard.ai',
     'pygmalion.chat',
     'botify.ai',
     'joyland.ai',
@@ -426,7 +426,7 @@ function inferCreatorHintFromLinks(links) {
             const hostname = url.hostname.replace(/^www\./, '').toLowerCase();
             const segments = url.pathname.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment));
 
-            if (hostname === 'chub.ai' && segments[0] === 'users' && segments[1]) return segments[1];
+            if ((hostname === 'chub.ai' || hostname === 'characterhub.org') && segments[0] === 'users' && segments[1]) return segments[1];
             if ((hostname === 'character-tavern.com' || hostname === 'charactertavern.com') && segments[0] === 'user' && segments[1]) return segments[1];
             if (hostname === 'sakura.fm' && segments[0] === 'u' && segments[1]) return segments[1];
             if (hostname === 'harpy.chat' && segments[0] === 'profile' && segments[1]) return segments[1];
@@ -436,6 +436,16 @@ function inferCreatorHintFromLinks(links) {
     }
 
     return '';
+}
+
+function hasUrl(text) {
+    return /https?:\/\//i.test(text);
+}
+
+function hasCardLink(lines) {
+    const { imageLinks, nonImageLinks } = parseEntryContent({ lines });
+    return nonImageLinks.some((url) => parseProviderUrl(url))
+        || [...imageLinks, ...nonImageLinks].some((url) => isAllowedAnchorholdArtifactUrl(resolveCardArtifactUrl(url)));
 }
 
 function splitPostIntoEntries(lines) {
@@ -454,11 +464,20 @@ function splitPostIntoEntries(lines) {
         if (!line || /^>>\d+/.test(line)) continue;
 
         if (/^>[^>]/.test(line)) {
+            const text = trimText(line.replace(/^>\s*/, ''));
+            if (hasUrl(text)) {
+                // A quoted link belongs to the current card, not to a card named after its URL.
+                // It starts a new card only when the current one already ended its links.
+                const lines = current?.lines || [];
+                if (!current || (lines.some(hasUrl) && !hasUrl(lines[lines.length - 1]))) {
+                    flush();
+                    current = { title: '', lines: [] };
+                }
+                current.lines.push(text);
+                continue;
+            }
             flush();
-            current = {
-                title: trimText(line.replace(/^>\s*/, '')),
-                lines: [],
-            };
+            current = { title: text, lines: [] };
             continue;
         }
 
@@ -473,6 +492,13 @@ function splitPostIntoEntries(lines) {
             introText: '',
             entries: [{ title: '', lines: introLines }],
         };
+    }
+
+    // The card can be linked before the first quote, such as ">Next Time" with plans for later.
+    const introHasSitePage = parseEntryContent({ lines: introLines }).nonImageLinks.some((url) => parseProviderUrl(url));
+    if (introHasSitePage || (hasCardLink(introLines) && !entries.some((entry) => hasCardLink(entry.lines)))) {
+        entries.unshift({ title: '', lines: introLines });
+        return { introText: '', entries };
     }
 
     return {
@@ -990,9 +1016,9 @@ function parseProviderUrl(url, fallbackName, fallbackCreator) {
     const segments = parsed.pathname.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
     if (!ANCHORHOLD_ALLOWED_PROVIDER_LINK_HOSTS.has(hostname)) return null;
 
-    if (hostname === 'chub.ai' && segments[0] === 'characters' && segments[1] && segments[2]) {
+    if ((hostname === 'chub.ai' || hostname === 'characterhub.org') && segments[0] === 'characters' && segments[1] && segments[2]) {
         const creator = segments[1];
-        const slug = segments.slice(2).join('/');
+        const slug = segments[2];
         const canonicalName = humanizeSlug(slug);
         return {
             service: 'chub',
@@ -1104,20 +1130,6 @@ function parseProviderUrl(url, fallbackName, fallbackCreator) {
         };
     }
 
-    if (hostname === 'backyard.ai') {
-        const index = segments.findIndex((segment) => segment === 'character');
-        if (index >= 0 && segments[index + 1]) {
-            return {
-                service: 'backyard',
-                id: segments[index + 1],
-                groupId: segments[index + 1],
-                creator: fallbackCreator,
-                name: fallbackName || `Backyard ${segments[index + 1].slice(0, 8)}`,
-                url: text,
-            };
-        }
-    }
-
     if (hostname === 'pygmalion.chat') {
         const index = segments.findIndex((segment) => segment.toLowerCase() === 'character');
         if (index >= 0 && segments[index + 1]) {
@@ -1213,6 +1225,18 @@ function shouldPreferCanonicalProviderName(provider) {
     ].includes(service);
 }
 
+// Cards made from a post's text alone only link back to the post
+function hasOwnCardLink(card) {
+    return normalizeComparableUrl(card?.download_url) !== normalizeComparableUrl(card?._anchorholdPostUrl);
+}
+
+// Reposts and updates of a card by the same creator
+function buildAnchorholdAuthorKey(card) {
+    const creator = normalizeComparableText(card?.creator);
+    const name = normalizeComparableText(card?.name);
+    return creator && creator !== 'unknown' && name ? `${creator}:${name}` : '';
+}
+
 function buildAnchorholdCanonicalKey(card) {
     const service = trimText(card?.service || card?.sourceService || 'anchorhold_live').toLowerCase();
     const fullPath = trimText(card?.fullPath);
@@ -1230,6 +1254,8 @@ function buildAnchorholdCanonicalKey(card) {
     if (service && fullPath) return `${service}:fullPath:${fullPath.toLowerCase()}`;
     if (service && path) return `${service}:path:${path.toLowerCase()}`;
     if (service && recordId && service !== 'anchorhold_live') return `${service}:id:${recordId.toLowerCase()}`;
+    // The same file is often posted again in later threads
+    if (downloadUrl && hasOwnCardLink(card)) return `anchorhold:download:${downloadUrl}`;
     if (postId && downloadUrl) return `anchorhold:post-download:${postId}:${downloadUrl}`;
     if (postId && externalCardUrl) return `anchorhold:post-url:${postId}:${externalCardUrl}`;
     if (externalCardUrl) return `anchorhold:url:${externalCardUrl}`;
@@ -1279,7 +1305,11 @@ function preferAnchorholdCard(left, right) {
 }
 
 function buildProviderBackedCard(provider, postInfo, linkIndex, embeddedMeta = null) {
-    const imageUrl = getPostPreviewImage(postInfo, linkIndex);
+    // Import needs an image URL, and Chub's own PNG also carries the card data.
+    // A post can link several cards while showing only the first one's image.
+    const imageUrl = provider.service === 'chub'
+        ? `https://avatars.charhub.io/avatars/${provider.fullPath}/chara_card_v2.png`
+        : getPostPreviewImage(postInfo, linkIndex);
     const boardTag = normalizeBoardTag(postInfo.board);
     const tags = dedupeStrings([boardTag, ...(embeddedMeta?.tags || [])]);
     const canonicalName = trimText(provider?.name);
@@ -1497,7 +1527,7 @@ async function extractCardsFromPost(postEl, options = {}) {
             ? parsedEntry.imageLinks
             : dedupeStrings([renderedImageUrl].filter(Boolean));
         const nonImageLinks = parsedEntry.nonImageLinks;
-        const fallbackName = trimText(entry.title) || inferFallbackName({ bodyText: combinedBodyText, quoteTitles, postId: headingInfo.postId }, entryIndex);
+        const fallbackName = trimText(entry.title) || inferFallbackName({ bodyText: parsedEntry.bodyText || combinedBodyText, quoteTitles: [], postId: headingInfo.postId });
         const creatorHint = inferCreatorHintFromLinks(nonImageLinks) || globalCreatorHint;
 
         const providerLinks = nonImageLinks.map((href, index) => ({
@@ -1575,7 +1605,9 @@ async function extractCardsFromPost(postEl, options = {}) {
         cards.push(...entryCards);
     }
 
-    return cards;
+    // Comments around the links of a post are not cards of their own
+    const linkedCards = cards.filter((card) => card.service !== 'anchorhold_live' || hasOwnCardLink(card));
+    return linkedCards.length > 0 ? linkedCards : cards;
 }
 
 async function fetchAnchorholdPageCards(feedPageNumber) {
@@ -1655,6 +1687,7 @@ export async function browseAnchorholdLive(options = {}) {
 
     const collected = [];
     const seen = new Set();
+    const seenByAuthor = new Map();
     let scannedPages = 0;
 
     const pageNumbers = [];
@@ -1691,6 +1724,12 @@ export async function browseAnchorholdLive(options = {}) {
             if (hideNsfw && card?.possibleNsfw) continue;
             if (!matchesCreator(card, creatorQuery)) continue;
             if (!matchesSearch(card, search)) continue;
+
+            // Two different pages on a card site stay separate, even with the same name.
+            const authorKey = buildAnchorholdAuthorKey(card);
+            const isSitePage = card.service !== 'anchorhold_live';
+            if (authorKey && seenByAuthor.has(authorKey) && !(isSitePage && seenByAuthor.get(authorKey))) continue;
+            if (authorKey) seenByAuthor.set(authorKey, isSitePage);
 
             seen.add(key);
             collected.push(card);

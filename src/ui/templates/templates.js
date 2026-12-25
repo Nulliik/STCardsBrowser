@@ -10,16 +10,40 @@ export function createCardGrid(cards, initialBatchSize = 50, startIndex = 0) {
     return cardsHTML;
 }
 
-export function createCardHTML(card) {
-    const imageUrl = card.avatar_url || card.image_url || '';
-    const safeImageUrl = sanitizeImageUrl(imageUrl);
-    const tags = card.tags || [];
-    const cardName = escapeHTML(card.name);
-    const cardCreator = card.creator ? escapeHTML(card.creator) : '';
-    const cardId = escapeHTML(card.id || '');
-    const isNsfw = card.possibleNsfw ? 'true' : 'false';
-    const imageClass = safeImageUrl ? 'has-image' : 'image-load-failed';
+// Chub's empty grid: still loading, failed (with a retry button) or really empty
+export function createChubEmptyHTML({ loading, error }) {
+    if (loading) {
+        return '<div class="bot-browser-no-results"><i class="fa-solid fa-spinner fa-spin"></i> Loading from Chub...</div>';
+    }
+    if (!error) return createCardGrid([]);
+    return createSourceErrorHTML('Chub', error);
+}
+
+// Say why a source did not load, with a retry button
+export function createSourceErrorHTML(name, error) {
+    const message = String(error?.message || error || '').slice(0, 300);
+    const code = message.match(/\b[45]\d\d\b/)?.[0];
+    let hint = 'Check your connection and try again.';
+    if (/human check/i.test(message)) hint = 'The site asks visitors to pass a human check, which the extension cannot do. Use the site itself for now.';
+    else if (/session expired/i.test(message)) hint = 'The SillyTavern session has expired. Refresh the page.';
+    else if (code === '403') hint = 'The site refused the request. Wait a few minutes and try again.';
+    else if (code === '429') hint = 'Too many requests. Wait a few minutes and try again.';
+    else if (code?.startsWith('5')) hint = 'The site or the SillyTavern proxy has a problem. Try again later.';
+    return `<div class="bot-browser-no-results">
+        <p>Could not load ${escapeHTML(name)}${code ? ` (error ${code})` : ''}. ${hint}</p>
+        ${message ? `<p><small>${escapeHTML(message)}</small></p>` : ''}
+        <button type="button" class="bot-browser-retry">Try again</button>
+    </div>`;
+}
+
+export function createAntiSlopBadgeHTML(card) {
     const antiSlopScore = typeof card.antiSlopScore === 'number' ? card.antiSlopScore : null;
+    if (antiSlopScore !== null && card.antiSlopPreview && !card.antiSlopFlagged) {
+        // A preview score is not a verdict, so do not present it as one.
+        return card.antiSlopPending
+            ? '<div class="bot-browser-anti-slop-badge pending" title="Loading the full card to score it"><i class="fa-solid fa-spinner fa-spin"></i><span>AS</span></div>'
+            : '<div class="bot-browser-anti-slop-badge unknown" title="The source did not provide the full card, so it cannot be scored"><i class="fa-solid fa-circle-question"></i><span>AS ?</span></div>';
+    }
     const antiSlopReasons = [
         ...(Array.isArray(card.antiSlopReasons) ? card.antiSlopReasons : []),
         ...(Array.isArray(card.antiSlopMatchedRules) ? card.antiSlopMatchedRules : []),
@@ -30,9 +54,21 @@ export function createCardHTML(card) {
     const antiSlopState = card.antiSlopFlagged ? 'review' : antiSlopScore < 0 ? 'clear' : 'neutral';
     const antiSlopLabel = card.antiSlopFlagged ? 'Review' : antiSlopScore < 0 ? 'Clear' : 'Neutral';
     const antiSlopIcon = card.antiSlopFlagged ? 'fa-triangle-exclamation' : antiSlopScore < 0 ? 'fa-shield-halved' : 'fa-circle-info';
-    const antiSlopBadge = antiSlopScore !== null
-        ? `<div class="bot-browser-anti-slop-badge ${antiSlopState}" title="${escapeHTML(antiSlopTitle)}"><i class="fa-solid ${antiSlopIcon}"></i><span>AS ${antiSlopLabel}</span></div>`
+    return antiSlopScore !== null
+        ? `<div class="bot-browser-anti-slop-badge ${antiSlopState}" title="${escapeHTML(antiSlopTitle)}"><i class="fa-solid ${antiSlopIcon}"></i><span>${antiSlopLabel} ${antiSlopScore > 0 ? '+' : ''}${antiSlopScore}</span></div>`
         : '';
+}
+
+export function createCardHTML(card) {
+    const imageUrl = card.avatar_url || card.image_url || '';
+    const safeImageUrl = sanitizeImageUrl(imageUrl);
+    const tags = card.tags || [];
+    const cardName = escapeHTML(card.name);
+    const cardCreator = card.creator ? escapeHTML(card.creator) : '';
+    const cardId = escapeHTML(card.id || '');
+    const isNsfw = card.possibleNsfw ? 'true' : 'false';
+    const imageClass = safeImageUrl ? 'has-image' : 'image-load-failed';
+    const antiSlopBadge = createAntiSlopBadgeHTML(card);
 
     return `
         <div class="bot-browser-card-thumbnail ${card.antiSlopFlagged ? 'anti-slop-flagged' : ''} ${card.antiSlopFlagged && card.antiSlopDimmed ? 'anti-slop-dimmed' : ''}" data-card-id="${cardId}" data-nsfw="${isNsfw}">
@@ -86,7 +122,7 @@ function formatCompact(num) {
     return String(Math.trunc(value));
 }
 
-export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.3') {
+export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.4') {
     return `
         <div class="bot-browser-header">
             <h3>STCardsBrowser <span style="font-size: 0.6em; font-weight: 400; color: rgba(255, 255, 255, 0.6);">v${escapeHTML(extensionVersion)}</span></h3>
@@ -179,10 +215,6 @@ export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.3') 
                 <button class="bot-browser-source" data-source="jannyai">
                     ${createServiceIconHTML('jannyai')}
                     <span>JannyAI</span>
-                </button>
-                <button class="bot-browser-source" data-source="backyard">
-                    ${createServiceIconHTML('backyard')}
-                    <span>Backyard.ai</span>
                 </button>
                 <button class="bot-browser-source" data-source="pygmalion">
                     ${createServiceIconHTML('pygmalion')}
@@ -297,10 +329,6 @@ export function getOriginalMenuHTML(recentlyViewed, extensionVersion = '1.0.3') 
                     ${createServiceIconHTML('wyvern')}
                     <span>Wyvern Chat</span>
                 </button>
-                <button class="bot-browser-source" data-source="backyard_trending">
-                    ${createServiceIconHTML('backyard')}
-                    <span>Backyard.ai</span>
-                </button>
                 <button class="bot-browser-source" data-source="pygmalion_trending">
                     ${createServiceIconHTML('pygmalion')}
                     <span>Pygmalion</span>
@@ -348,8 +376,9 @@ export function createBrowserHeader(serviceDisplayName, searchValue, cardCountTe
             <button class="bot-browser-multi-select-toggle" title="Toggle Multi-Select Mode">
                 <i class="fa-solid fa-check-double"></i>
             </button>
-            <button class="bot-browser-toggle-search" title="Toggle Search">
+            <button class="bot-browser-toggle-search" title="Show or hide filters" aria-label="Show or hide filters">
                 <i class="fa-solid fa-chevron-${searchCollapsed ? 'down' : 'up'}"></i>
+                <i class="fa-solid fa-sliders"></i>
             </button>
             <button class="bot-browser-close">
                 <i class="fa-solid fa-times"></i>
@@ -676,8 +705,9 @@ export function createCollectionsBrowserHeader(sortBy = 'popular', cardCountText
                 <i class="fa-solid fa-arrow-left"></i>
             </button>
             <h3>JannyAI Collections</h3>
-            <button class="bot-browser-toggle-search" title="Toggle Search">
+            <button class="bot-browser-toggle-search" title="Show or hide filters" aria-label="Show or hide filters">
                 <i class="fa-solid fa-chevron-${searchCollapsed ? 'down' : 'up'}"></i>
+                <i class="fa-solid fa-sliders"></i>
             </button>
             <button class="bot-browser-close">
                 <i class="fa-solid fa-times"></i>

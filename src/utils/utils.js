@@ -248,13 +248,6 @@ export function getSourceUrl(card) {
         }
     }
 
-    // Backyard
-    if (card.isBackyard || service === 'backyard' || service.includes('backyard')) {
-        if (card.id) {
-            return { url: `https://backyard.ai/hub/character/${card.id}`, serviceName: 'Backyard' };
-        }
-    }
-
     // Pygmalion
     if (card.isPygmalion || service === 'pygmalion' || service.includes('pygmalion')) {
         if (card.id) {

@@ -370,6 +370,7 @@ const chubApiState = {
     currentPage: 1,
     hasMore: true,
     isLoading: false,
+    lastError: null,
     currentSearch: '',
     currentSort: 'download_count'
 };
@@ -384,6 +385,7 @@ export function resetChubApiState() {
     chubApiState.isLoading = false;
     chubApiState.currentSearch = '';
     chubApiState.currentSort = 'download_count';
+    chubApiState.lastError = null;
 }
 
 export function getAnchorholdApiState() {
@@ -439,6 +441,7 @@ export async function loadMoreChubCards(options = {}) {
     }
 
     chubApiState.isLoading = true;
+    chubApiState.lastError = null;
 
     try {
         const { searchChubCards, transformChubCard } = await import('./apis/chubApi.js');
@@ -515,6 +518,7 @@ export async function loadMoreChubCards(options = {}) {
     } catch (error) {
         console.error('[CleanBotBrowser] Failed to load more Chub cards:', error);
         chubApiState.isLoading = false;
+        chubApiState.lastError = error;
         return [];
     }
 }
@@ -524,6 +528,7 @@ const chubLorebooksApiState = {
     currentPage: 1,
     hasMore: true,
     isLoading: false,
+    lastError: null,
     currentSearch: '',
     currentSort: 'star_count'
 };
@@ -538,6 +543,7 @@ export function resetChubLorebooksApiState() {
     chubLorebooksApiState.isLoading = false;
     chubLorebooksApiState.currentSearch = '';
     chubLorebooksApiState.currentSort = 'star_count';
+    chubLorebooksApiState.lastError = null;
 }
 
 // Export Character Tavern API state helpers
@@ -591,6 +597,7 @@ export async function loadMoreChubLorebooks(options = {}) {
     }
 
     chubLorebooksApiState.isLoading = true;
+    chubLorebooksApiState.lastError = null;
 
     try {
         const { searchChubLorebooks, transformChubLorebook } = await import('./apis/chubApi.js');
@@ -658,6 +665,7 @@ export async function loadMoreChubLorebooks(options = {}) {
     } catch (error) {
         console.error('[CleanBotBrowser] Failed to load more Chub lorebooks:', error);
         chubLorebooksApiState.isLoading = false;
+        chubLorebooksApiState.lastError = error;
         return [];
     }
 }

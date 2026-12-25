@@ -1,6 +1,5 @@
 const serviceIconFiles = {
     anchorhold: 'anchorhold.png',
-    backyard: 'backyard.png',
     botbooru: 'botbooru.png',
     catbox: 'catbox.png',
     character_tavern: 'character-tavern.png',

@@ -882,7 +882,7 @@ body .bot-browser-detail-modal {
     font-size: 1em;
 }
 
-/* Hide toggle button - search section always visible and scrolls with content */
+/* Filters are collapsible only on phones (see the media query at the end of the file) */
 .bot-browser-toggle-search {
     display: none !important;
 }
@@ -902,7 +902,7 @@ body .bot-browser-detail-modal {
     opacity: 1;
 }
 
-/* Override collapsed state - search section always visible */
+/* Keep the search section itself visible; phones hide only its filters */
 .bot-browser-search-section.collapsed {
     max-height: 5000px !important;
     opacity: 1 !important;
@@ -1560,6 +1560,11 @@ body .bot-browser-detail-modal {
     color: #fffbeb;
 }
 
+.bot-browser-anti-slop-badge.pending,
+.bot-browser-anti-slop-badge.unknown {
+    opacity: 0.75;
+}
+
 .multi-select-mode .bot-browser-anti-slop-badge {
     top: 38px;
 }
@@ -1750,6 +1755,20 @@ body .bot-browser-detail-modal {
     padding: 40px 20px;
     color: rgba(255, 255, 255, 0.5);
     font-size: 1.1em;
+}
+
+.bot-browser-retry {
+    min-height: 40px;
+    padding: 8px 18px;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    cursor: pointer;
+}
+
+.bot-browser-retry:hover {
+    background: rgba(255, 255, 255, 0.2);
 }
 
 /* Card Detail Modal Styles */
@@ -5469,4 +5488,120 @@ body .st-proxy-modal-backdrop,
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+}
+
+.bot-browser-anti-slop-hidden {
+    color: rgba(251, 191, 36, 0.9);
+    font-size: 0.85em;
+}
+
+/* Collapsible filters on phones, in both orientations. Keep in sync with loadSearchCollapsed() */
+@media (max-width: 600px), (max-height: 500px) {
+    .bot-browser-toggle-search {
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-width: 40px;
+        min-height: 36px;
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 6px;
+        color: #fff;
+        cursor: pointer;
+    }
+
+    .bot-browser-search-section.collapsed > :not(.bot-browser-search-input, .bot-browser-results-count, .bot-browser-anti-slop-hidden) {
+        display: none !important;
+    }
+}
+
+@media (max-width: 600px) {
+    /* Keep wrapped header buttons, such as Close, on the right */
+    .bot-browser-header-bar {
+        justify-content: flex-end;
+    }
+
+    .bot-browser-anti-slop-hidden {
+        text-align: center;
+    }
+}
+
+/* New Year decorations, added by newYear.js in season only */
+.bot-browser-new-year {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+}
+
+.bot-browser-garland {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 26px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='26'%3E%3Cpath d='M0 2Q60 18 120 2Q180 18 240 2' fill='none' stroke='%232f5d46' stroke-width='2'/%3E%3C/svg%3E") repeat-x;
+}
+
+.bot-browser-garland b {
+    position: absolute;
+    inset: 0;
+    background-repeat: repeat-x;
+    animation: bot-browser-twinkle 3.2s ease-in-out infinite;
+}
+
+.bot-browser-garland b:nth-child(1) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='26'%3E%3Ccircle cx='24' cy='13.1' r='7' fill='%23ff5d5d' opacity='.28'/%3E%3Crect x='22.5' y='7.1' width='3' height='3' fill='%232f5d46'/%3E%3Cellipse cx='24' cy='13.1' rx='3' ry='4' fill='%23ff5d5d'/%3E%3Ccircle cx='180' cy='16' r='7' fill='%23ff5d5d' opacity='.28'/%3E%3Crect x='178.5' y='10' width='3' height='3' fill='%232f5d46'/%3E%3Cellipse cx='180' cy='16' rx='3' ry='4' fill='%23ff5d5d'/%3E%3C/svg%3E");
+    animation-delay: -0.0s;
+}
+
+.bot-browser-garland b:nth-child(2) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='26'%3E%3Ccircle cx='60' cy='16' r='7' fill='%23ffd166' opacity='.28'/%3E%3Crect x='58.5' y='10' width='3' height='3' fill='%232f5d46'/%3E%3Cellipse cx='60' cy='16' rx='3' ry='4' fill='%23ffd166'/%3E%3Ccircle cx='216' cy='13.1' r='7' fill='%23ffd166' opacity='.28'/%3E%3Crect x='214.5' y='7.1' width='3' height='3' fill='%232f5d46'/%3E%3Cellipse cx='216' cy='13.1' rx='3' ry='4' fill='%23ffd166'/%3E%3C/svg%3E");
+    animation-delay: -0.8s;
+}
+
+.bot-browser-garland b:nth-child(3) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='26'%3E%3Ccircle cx='96' cy='13.1' r='7' fill='%235fd08a' opacity='.28'/%3E%3Crect x='94.5' y='7.1' width='3' height='3' fill='%232f5d46'/%3E%3Cellipse cx='96' cy='13.1' rx='3' ry='4' fill='%235fd08a'/%3E%3C/svg%3E");
+    animation-delay: -1.6s;
+}
+
+.bot-browser-garland b:nth-child(4) {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='26'%3E%3Ccircle cx='144' cy='13.1' r='7' fill='%236fb4ff' opacity='.28'/%3E%3Crect x='142.5' y='7.1' width='3' height='3' fill='%232f5d46'/%3E%3Cellipse cx='144' cy='13.1' rx='3' ry='4' fill='%236fb4ff'/%3E%3C/svg%3E");
+    animation-delay: -2.4s;
+}
+
+.bot-browser-snow i {
+    position: absolute;
+    top: 0;
+    width: var(--size);
+    height: var(--size);
+    border-radius: 50%;
+    background: radial-gradient(circle, #fff 35%, rgba(255, 255, 255, 0));
+    animation: bot-browser-snowfall linear infinite;
+}
+
+@keyframes bot-browser-twinkle {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+@keyframes bot-browser-snowfall {
+    from { transform: translate(0, -10px); }
+    to { transform: translate(var(--drift), 100vh); }
+}
+
+@media (max-width: 600px) {
+    .bot-browser-snow i:nth-child(n + 15) {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bot-browser-garland b {
+        animation: none;
+    }
+
+    .bot-browser-snow {
+        display: none;
+    }
 }

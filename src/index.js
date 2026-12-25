@@ -10,23 +10,18 @@ import { getRandomCard } from './services/cards.js';
 import { importCardToSillyTavern, importCharacterFile } from './services/import.js';
 import { showCardDetail, closeDetailModal, showImageLightbox } from './ui/modals/detail.js';
 import { createCardBrowser, refreshCardGrid } from './ui/browser.js';
-import { getOriginalMenuHTML, createBottomActions } from './ui/templates/templates.js';
+import { getOriginalMenuHTML, createBottomActions, createSourceErrorHTML } from './ui/templates/templates.js';
 import { SERVICE_ICON_URLS } from './ui/templates/serviceIcons.js';
 import { escapeHTML, sanitizeImageUrl, secureRandomInt } from './utils/utils.js';
 import { searchJannyCharacters, transformJannyCard, JANNYAI_TAGS } from './services/apis/jannyApi.js';
 import { fetchJannyCollections, fetchJannyCollectionDetails } from './services/apis/jannyCollectionsApi.js';
 import { createCollectionCardHTML, createCollectionsBrowserHeader } from './ui/templates/templates.js';
 import {
-    fetchCharacterTavernTrending, transformCharacterTavernTrendingCard,
+    fetchCharacterTavernTrending,
     fetchChubTrending, transformChubTrendingCard, resetChubTrendingState, chubTrendingState,
     fetchWyvernTrending, transformWyvernTrendingCard, resetWyvernTrendingState, wyvernTrendingState,
-    fetchJannyTrending, transformJannyTrendingCard, resetJannyTrendingState, jannyTrendingState, loadMoreJannyTrending,
-    fetchBackyardTrending, transformBackyardTrendingCard, resetBackyardTrendingState, backyardTrendingState, loadMoreBackyardTrending
+    fetchJannyTrending, transformJannyTrendingCard, resetJannyTrendingState, jannyTrendingState, loadMoreJannyTrending
 } from './services/apis/trendingApi.js';
-import {
-    searchBackyardCharacters, transformBackyardCard, resetBackyardApiState, backyardApiState, BACKYARD_SORT_TYPES,
-    getBackyardUserProfile
-} from './services/apis/backyardApi.js';
 import './services/corsProxy.js';
 import {
     searchPygmalionCharacters, browsePygmalionCharacters, getPygmalionCharacter,
@@ -44,7 +39,7 @@ import {
     fetchGalleryImages, rateCharacter, fetchAccountInfo
 } from './services/chubAccount.js';
 import { fetchWyvernCreatorCards, searchWyvernCharacters, transformWyvernCard } from './services/apis/wyvernApi.js';
-import { searchCharacterTavern } from './services/apis/characterTavernApi.js';
+import { searchCharacterTavern, getCharacterTavernAuthorProfile } from './services/apis/characterTavernApi.js';
 import {
     searchSakuraCharacters, transformSakuraCard, sakuraApiState, resetSakuraState,
     getSakuraCreatorCharacters
@@ -85,7 +80,8 @@ import {
     fetchSakuraFavorites, fetchCrushonLikes
 } from './services/authManager.js';
 import { loadFavoriteCreatorsFeed, checkFavoriteCreatorUpdates } from './services/favoriteCreators.js';
-import { antiSlopDefaults } from './services/antiSlop.js';
+import { updateNewYearDecorations } from './ui/newYear.js';
+import { antiSlopDefaults, migrateAntiSlopSettings } from './services/antiSlop.js';
 import {
     buildProxyUrl,
     CORS_PROXY_SETTING_DEFINITIONS,
@@ -93,10 +89,11 @@ import {
     getDefaultCorsProxySettings,
     normalizeCorsProxySettings,
     PROXY_TYPES,
+    setSillyTavernHeadersProvider,
 } from './services/corsProxy.js';
 
 // Extension version (from manifest.json)
-const EXTENSION_VERSION = '1.0.3';
+const EXTENSION_VERSION = '1.0.4';
 
 // Extension name and settings
 const extensionName = 'STCardsBrowser';
@@ -187,7 +184,6 @@ function getInitialLiveQueryDescriptor(sourceName) {
         chub: { mode: 'append', pageSize: 48 },
         chub_lorebooks: { mode: 'append', pageSize: 48 },
         anchorhold: { mode: 'append', pageSize: 20 },
-        backyard: { mode: 'append', pageSize: 24 },
         pygmalion: { mode: 'append', pageSize: 24 },
         sakura: { mode: 'append', pageSize: 24 },
         crushon: { mode: 'append', pageSize: 24 },
@@ -228,7 +224,6 @@ function shouldOpenSourceShellImmediately(sourceName) {
     return new Set([
         'jannyai',
         'risuai_realm',
-        'backyard',
         'pygmalion',
         'sakura',
         'saucepan',
@@ -300,12 +295,6 @@ const randomServiceOptions = [
         iconSize: 'cover',
     },
     {
-        id: 'backyard',
-        name: 'Backyard.ai',
-        iconUrl: SERVICE_ICON_URLS.backyard,
-        iconSize: 'cover',
-    },
-    {
         id: 'pygmalion',
         name: 'Pygmalion',
         iconUrl: SERVICE_ICON_URLS.pygmalion,
@@ -333,6 +322,7 @@ const defaultSettings = {
     cardsPerPage: 50,
     blurCards: false,
     blurNsfw: false,
+    newYearDecorations: true,
     hideNsfw: false,
     trackStats: true,
     tagBlocklist: [],
@@ -357,6 +347,8 @@ function loadSettings() {
     if (!extension_settings[extensionName]) {
         extension_settings[extensionName] = {};
     }
+
+    if (migrateAntiSlopSettings(extension_settings[extensionName])) saveSettingsDebounced();
 
     // Apply default settings
     for (const key of Object.keys(defaultSettings)) {
@@ -421,13 +413,16 @@ function loadSettings() {
     const settings = extension_settings[extensionName];
     settings.corsProxySettings = normalizeCorsProxySettings(settings.corsProxySettings);
     configureCorsProxySettings(settings.corsProxySettings);
+    setSillyTavernHeadersProvider(getRequestHeaders);
     initAuthFromSettings(settings, setHarpyUserToken);
 }
 
-// Apply blur setting to all card images
+// Apply the image blur and seasonal decoration settings
 function applyBlurSetting() {
     const menu = document.getElementById('bot-browser-menu');
     if (!menu) return;
+
+    updateNewYearDecorations(menu, extension_settings[extensionName].newYearDecorations);
 
     const blurEnabled = extension_settings[extensionName].blurCards;
     const blurNsfwEnabled = extension_settings[extensionName].blurNsfw;
@@ -504,7 +499,6 @@ async function showCardDetailWrapper(card, save = true, isRandom = false) {
                 sourceService: card?.sourceService,
                 isJannyAI: card?.isJannyAI,
                 isRisuRealm: card?.isRisuRealm,
-                isBackyard: card?.isBackyard,
                 isChub: card?.isLiveChub
             });
 
@@ -513,7 +507,7 @@ async function showCardDetailWrapper(card, save = true, isRandom = false) {
             // Check if we can use live API for creator search
             const isChub = card?.service === 'chub' || card?.sourceService === 'chub' || card?.isLiveChub;
             const isWyvern = card?.service === 'wyvern' || card?.sourceService?.includes('wyvern') || card?.isWyvern;
-            const isCharacterTavern = card?.service === 'character_tavern' || card?.sourceService === 'character_tavern';
+            const isCharacterTavern = card?.service === 'character_tavern' || card?.sourceService?.startsWith('character_tavern');
 
             // Save previous state for back button
             state.previousCards = [...state.currentCards];
@@ -572,14 +566,10 @@ async function showCardDetailWrapper(card, save = true, isRandom = false) {
             }
 
             if (isCharacterTavern && creator) {
-                // Use Character Tavern API to search by author name
+                // Use the author's Character Tavern page
                 try {
                     toastr.info(`Loading cards by ${escapeHTML(creator)}...`, '', { timeOut: 2000 });
-                    // searchCharacterTavern already returns transformed cards
-                    const cards = await searchCharacterTavern({
-                        query: creator,
-                        limit: 100
-                    });
+                    const { cards } = await getCharacterTavernAuthorProfile(creator);
 
                     if (cards && cards.length > 0) {
                         await createCardBrowser(`Cards by ${creator}`, cards, state, extensionName, extension_settings, showCardDetailWrapper);
@@ -591,39 +581,6 @@ async function showCardDetailWrapper(card, save = true, isRandom = false) {
                     return;
                 } catch (error) {
                     console.error('[CleanBotBrowser] Failed to load Character Tavern creator cards:', error);
-                    state.isCreatorPage = false;
-                    // Fall through to local filter
-                }
-            }
-
-            const isBackyard = card?.isBackyard || card?.service === 'backyard' || card?.sourceService?.includes('backyard');
-            console.log('[CleanBotBrowser] Backyard creator check:', { isBackyard, creator, cardService: card?.service, cardSourceService: card?.sourceService });
-            if (isBackyard && creator) {
-                // Use Backyard user profile API to get all cards by creator
-                toastr.info(`Loading cards by ${escapeHTML(creator)}...`, '', { timeOut: 2000 });
-
-                try {
-                    console.log('[CleanBotBrowser] Fetching Backyard user profile for:', creator);
-                    const result = await getBackyardUserProfile(creator, {
-                        sortBy: BACKYARD_SORT_TYPES.POPULAR
-                    });
-                    console.log('[CleanBotBrowser] Backyard user profile result:', result);
-
-                    const cards = result.characters.map(transformBackyardCard);
-                    console.log('[CleanBotBrowser] Transformed Backyard cards:', cards.length);
-
-                    if (cards.length > 0) {
-                        state.isCreatorPage = true;
-                        await createCardBrowser(`Cards by ${creator}`, cards, state, extensionName, extension_settings, showCardDetailWrapper);
-                        toastr.success(`Found ${cards.length} cards by ${escapeHTML(creator)}`);
-                    } else {
-                        toastr.info(`No cards found by ${escapeHTML(creator)}`);
-                        state.isCreatorPage = false;
-                    }
-                    return;
-                } catch (error) {
-                    console.error('[CleanBotBrowser] Failed to load Backyard creator cards:', error);
-                    toastr.error(`Failed to load cards by ${escapeHTML(creator)}: ${error.message}`);
                     state.isCreatorPage = false;
                     // Fall through to local filter
                 }
@@ -1254,8 +1211,8 @@ async function loadTrendingSource(sourceName, menu) {
 
         if (sourceName === 'character_tavern_trending') {
             displayName = 'Character Tavern Trending';
-            const result = await fetchCharacterTavernTrending();
-            cards = (result.hits || []).map(transformCharacterTavernTrendingCard);
+            cards = await fetchCharacterTavernTrending();
+            trendingState.hasMore = false;
 
         } else if (sourceName === 'chub_trending') {
             displayName = 'Chub Trending';
@@ -1295,17 +1252,6 @@ async function loadTrendingSource(sourceName, menu) {
                 sourceService: 'risuai_realm_trending',
                 isTrending: true
             }));
-            trendingState.hasMore = result.hasMore;
-
-        } else if (sourceName === 'backyard_trending') {
-            displayName = 'Backyard.ai Trending';
-            resetBackyardTrendingState();
-            const hideNsfw = extension_settings[extensionName].hideNsfw;
-            const result = await fetchBackyardTrending({
-                sortBy: BACKYARD_SORT_TYPES.TRENDING,
-                type: hideNsfw ? 'sfw' : 'all'
-            });
-            cards = (result.characters || []).map(transformBackyardTrendingCard);
             trendingState.hasMore = result.hasMore;
 
         } else if (sourceName === 'pygmalion_trending') {
@@ -1556,40 +1502,6 @@ function setupSourceButtons(menu) {
 
                     cards = result.cards.map(transformRisuRealmCard);
                     console.log(`[CleanBotBrowser] Loaded ${cards.length} RisuRealm cards`);
-                } else if (sourceName === 'backyard') {
-                    // Backyard.ai uses its own live API
-                    toastr.info('Loading Backyard.ai...', '', { timeOut: 2000 });
-                    resetBackyardApiState();
-
-                    const autoClear = extension_settings[extensionName].autoClearFilters !== false;
-                    const persistedSearch = autoClear ? null : loadPersistentSearch(extensionName, extension_settings, sourceName);
-
-                    // Map sort options to Backyard format
-                    let backyardSort = BACKYARD_SORT_TYPES.TRENDING;
-                    const sortBy = persistedSearch?.sortBy || extension_settings[extensionName].defaultSortBy || 'relevance';
-                    switch (sortBy) {
-                        case 'date_desc': backyardSort = BACKYARD_SORT_TYPES.NEW; break;
-                        case 'tokens_desc':
-                        case 'relevance':
-                        default: backyardSort = BACKYARD_SORT_TYPES.TRENDING; break;
-                    }
-
-                    const result = await searchBackyardCharacters({
-                        search: persistedSearch?.filters?.search || '',
-                        sortBy: backyardSort,
-                        type: extension_settings[extensionName].hideNsfw ? 'sfw' : 'all'
-                    });
-
-                    cards = result.characters.map(transformBackyardCard);
-
-                    // Update API state for pagination
-                    backyardApiState.cursor = result.nextCursor;
-                    backyardApiState.hasMore = result.hasMore;
-                    backyardApiState.lastSearch = persistedSearch?.filters?.search || '';
-                    backyardApiState.lastSort = backyardSort;
-                    backyardApiState.lastType = extension_settings[extensionName].hideNsfw ? 'sfw' : 'all';
-
-                    console.log(`[CleanBotBrowser] Loaded ${cards.length} Backyard.ai cards, hasMore: ${result.hasMore}`);
                 } else if (sourceName === 'pygmalion') {
                     // Pygmalion uses its own live API
                     toastr.info('Loading Pygmalion...', '', { timeOut: 2000 });
@@ -1864,7 +1776,16 @@ function setupSourceButtons(menu) {
             } catch (error) {
                 state.isRefreshing = false;
                 console.error('[CleanBotBrowser] Error loading source:', error);
-                toastr.error(`Failed to load ${sourceName}`);
+                const sourceLabel = button.querySelector('span')?.textContent.trim() || sourceName;
+                toastr.error(`Failed to load ${escapeHTML(sourceLabel)}`);
+
+                // The empty browser is already open, so explain the failure there
+                const grid = menu.querySelector('.bot-browser-card-grid');
+                if (!grid || state.view !== 'browser' || state.currentService !== sourceName) return;
+                grid.innerHTML = createSourceErrorHTML(sourceLabel, error);
+                grid.querySelector('.bot-browser-retry').addEventListener('click', () => button.click());
+                const count = menu.querySelector('.bot-browser-results-count');
+                if (count) count.textContent = '';
             }
         });
     });
@@ -2051,19 +1972,6 @@ async function loadRandomCardsForService(selectedService) {
         return result.characters.map(char => ({
             ...transformPygmalionCard(char),
             sourceService: 'pygmalion',
-            isLiveApi: true
-        }));
-    }
-
-    if (selectedService === 'backyard') {
-        const result = await searchBackyardCharacters({
-            search: '',
-            sortBy: BACKYARD_SORT_TYPES.POPULAR,
-            type: extension_settings[extensionName].hideNsfw ? 'sfw' : 'all'
-        });
-        return result.characters.map(char => ({
-            ...transformBackyardCard(char),
-            sourceService: 'backyard',
             isLiveApi: true
         }));
     }
@@ -2315,6 +2223,14 @@ function showSettingsModal() {
                         </div>
 
                         <div class="bb-setting-group">
+                            <label class="bb-checkbox">
+                                <input type="checkbox" id="bb-setting-new-year" ${settings.newYearDecorations ? 'checked' : ''}>
+                                <span>New Year Decorations</span>
+                            </label>
+                            <small>Garland and snow, shown only from 20 December to 10 January.</small>
+                        </div>
+
+                        <div class="bb-setting-group">
                             <label>Cards Per Page: <span id="bb-cards-per-page-value">${escapeHTML(settings.cardsPerPage)}</span></label>
                             <input type="range" id="bb-setting-cards-per-page" min="50" max="500" step="50" value="${escapeHTML(settings.cardsPerPage)}">
                         </div>
@@ -2445,7 +2361,7 @@ function showSettingsModal() {
                                 <input type="checkbox" id="bb-setting-anti-slop-badges" ${settings.antiSlopShowBadges ? 'checked' : ''}>
                                 <span>Show Anti-Slop Badges</span>
                             </label>
-                            <small>Shows Clear, Review, or Neutral status on cards. The numeric AS risk is available in the card details and on hover.</small>
+                            <small>Shows Clear, Neutral, or Review with the AS risk on each card. Visible cards are loaded in the background to score them; a question mark means the source did not provide the full card.</small>
                         </div>
 
                         <div class="bb-setting-group">
@@ -2796,6 +2712,7 @@ function showSettingsModal() {
         settings.cardsPerPage = parseInt(document.getElementById('bb-setting-cards-per-page').value);
         settings.blurCards = document.getElementById('bb-setting-blur-cards').checked;
         settings.blurNsfw = document.getElementById('bb-setting-blur-nsfw').checked;
+        settings.newYearDecorations = document.getElementById('bb-setting-new-year').checked;
         settings.hideNsfw = document.getElementById('bb-setting-hide-nsfw').checked;
 
         const blocklistText = document.getElementById('bb-setting-tag-blocklist').value;

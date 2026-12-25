@@ -4,13 +4,11 @@
  */
 
 import { proxiedFetch } from '../corsProxy.js';
-import { extractCharacterDataFromPngArrayBuffer } from '../embeddedCardParser.js';
 
 const CT_SITE_BASE = 'https://character-tavern.com';
-const CT_API_BASE = `${CT_SITE_BASE}/api/search/cards`;
+const CT_IMAGE_BASE = 'https://ct-cards.storage.character-tavern.com';
 const CT_LIBRARY_BASE = `${CT_SITE_BASE}/library`;
-const CT_TIMELINE_BASE = `${CT_SITE_BASE}/api/account/timeline`;
-const CT_FOLLOW_BASE = `${CT_SITE_BASE}/api/account/follow`;
+const CT_MAX_AUTHOR_PAGES = 10;
 const CT_LAST_USED_BASE = `${CT_SITE_BASE}/api/account/get-last-used-cards`;
 
 // API state for pagination
@@ -199,208 +197,94 @@ function getCharacterTavernCreatorNotes(node = {}) {
 }
 
 function getCharacterTavernImageUrl(path) {
-    return path ? `https://cards.character-tavern.com/${path}.png` : '';
+    return path ? `${CT_IMAGE_BASE}/${path}.png` : '';
 }
 
-export function getCharacterTavernDownloadUrl(path) {
-    return path ? `https://cards.character-tavern.com/${path}.png?action=download` : '';
-}
+// The site is a SvelteKit app. Each page also serves its data as <page>/__data.json: one JSON object
+// per line, where the first line holds the page nodes and later lines resolve streamed promises.
+// Values are flattened (devalue format): objects and arrays contain indexes into one shared array.
+function unflattenCharacterTavernData(entries, chunks = new Map()) {
+    if (!Array.isArray(entries)) return null;
+    const cache = new Map();
 
-export async function getCharacterTavernEmbeddedCard(path) {
-    if (!path) throw new Error('Character Tavern path is required');
+    const resolve = (index) => {
+        // Negative indexes encode undefined, NaN and similar constants
+        if (!Number.isInteger(index) || index < 0 || index >= entries.length) return null;
+        if (cache.has(index)) return cache.get(index);
 
-    const response = await characterTavernFetch(getCharacterTavernDownloadUrl(path), {
-        headers: {
-            Accept: 'image/png,image/*;q=0.9,*/*;q=0.8',
-        },
-    }, false);
+        const value = entries[index];
+        if (value === null || typeof value !== 'object') return value;
 
-    if (!response.ok) {
-        throw new Error(`Character Tavern card PNG error: ${response.status}`);
-    }
-
-    return extractCharacterDataFromPngArrayBuffer(await response.arrayBuffer());
-}
-
-function parseCharacterTavernMetric(doc, labelText) {
-    const target = String(labelText || '').trim().toLowerCase();
-    const metricRows = [...doc.querySelectorAll('div, span')]
-        .map((node) => node.textContent?.trim())
-        .filter(Boolean);
-
-    for (let i = 0; i < metricRows.length - 1; i++) {
-        if (metricRows[i].toLowerCase() === target) {
-            return metricRows[i - 1] || '';
-        }
-    }
-
-    return '';
-}
-
-function parseCharacterTavernAuthorCards(doc, username) {
-    const anchors = [...doc.querySelectorAll('a[href^="/character/"]')];
-    const dedup = new Map();
-
-    for (const anchor of anchors) {
-        const href = anchor.getAttribute('href') || '';
-        const match = href.match(/^\/character\/([^/?#]+\/[^/?#]+)/i);
-        if (!match) continue;
-
-        const path = match[1];
-        if (dedup.has(path)) continue;
-
-        const title = anchor.querySelector('h3')?.textContent?.trim()
-            || anchor.getAttribute('aria-label')
-            || path.split('/').pop()?.replace(/[_-]+/g, ' ')
-            || 'Unknown';
-        const description = anchor.querySelector('p')?.textContent?.trim() || '';
-        const image = anchor.querySelector('img')?.getAttribute('src') || getCharacterTavernImageUrl(path);
-
-        dedup.set(path, {
-            id: path,
-            name: title,
-            creator: username,
-            avatar_url: image,
-            image_url: image,
-            gallery_images: image ? [image] : [],
-            tags: [],
-            description,
-            desc_preview: description ? description.substring(0, 300) : '',
-            created_at: '',
-            possibleNsfw: false,
-            service: 'character_tavern',
-            sourceService: 'character_tavern_author_page',
-            isCharacterTavern: true,
-            fullPath: path,
-            path,
-        });
-    }
-
-    return [...dedup.values()];
-}
-
-function parseCharacterTavernAuthorHtml(html, username) {
-    const rawCards = parseCharacterTavernLiteral(extractCharacterTavernLiteral(html, 'cards'), []);
-    if (!Array.isArray(rawCards) || rawCards.length === 0) return [];
-
-    const dedup = new Map();
-
-    for (const entry of rawCards) {
-        const node = entry?.cards && typeof entry.cards === 'object' ? entry.cards : entry;
-        if (!node || typeof node !== 'object') continue;
-
-        const transformed = transformCharacterTavernCard(node);
-        const path = transformed?.fullPath || transformed?.path || getCharacterTavernPath(node);
-        if (!path || dedup.has(path)) continue;
-
-        if (!transformed.creator || transformed.creator === 'Unknown') {
-            transformed.creator = username;
+        if (Array.isArray(value)) {
+            // A string in the first position marks a special type instead of a list
+            if (typeof value[0] === 'string') {
+                if (value[0] === 'Date') return value[1];
+                if (value[0] === 'Promise') {
+                    const chunk = chunks.get(resolve(value[1]));
+                    return chunk ? unflattenCharacterTavernData(chunk, chunks) : null;
+                }
+                return null;
+            }
+            const list = [];
+            cache.set(index, list);
+            for (const item of value) list.push(resolve(item));
+            return list;
         }
 
-        transformed.sourceService = 'character_tavern_author_page';
-        dedup.set(path, transformed);
-    }
-
-    return [...dedup.values()];
-}
-
-function dereferenceCharacterTavernData(entries, value, seen = new Set()) {
-    if (value === -1) return null;
-    if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && entries[value] !== undefined) {
-        return resolveCharacterTavernData(entries, value, seen);
-    }
-
-    if (Array.isArray(value)) {
-        return value.map((item) => dereferenceCharacterTavernData(entries, item, seen));
-    }
-
-    return value;
-}
-
-function resolveCharacterTavernData(entries, index, seen = new Set()) {
-    if (!Array.isArray(entries) || typeof index !== 'number' || index < 0 || entries[index] === undefined) return null;
-    if (seen.has(index)) return null;
-
-    const node = entries[index];
-    if (node == null || typeof node !== 'object') return node;
-
-    seen.add(index);
-    try {
-        if (Array.isArray(node)) {
-            return node.map((item) => dereferenceCharacterTavernData(entries, item, seen));
-        }
-
-        const output = {};
-        for (const [key, value] of Object.entries(node)) {
-            output[key] = dereferenceCharacterTavernData(entries, value, seen);
-        }
-        return output;
-    } finally {
-        seen.delete(index);
-    }
-}
-
-function parseCharacterTavernDataArray(payload) {
-    const nodeData = payload?.nodes?.[1]?.data
-        || payload?.nodes?.[0]?.data
-        || payload?.data
-        || null;
-
-    if (!Array.isArray(nodeData)) return { nodeData: null, root: null };
-
-    return {
-        nodeData,
-        root: resolveCharacterTavernData(nodeData, 0) || null,
+        const object = {};
+        cache.set(index, object);
+        for (const [key, item] of Object.entries(value)) object[key] = resolve(item);
+        return object;
     };
+
+    return resolve(0);
 }
 
-function parseCharacterTavernAuthorDataPayload(payload, username) {
-    const { root } = parseCharacterTavernDataArray(payload);
-    if (!root || typeof root !== 'object') return null;
+/**
+ * Parse a Character Tavern __data.json response into one object with the page's fields
+ */
+export function parseCharacterTavernPageData(text) {
+    const lines = String(text || '').split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
+    const page = lines.find((line) => Array.isArray(line?.nodes));
+    if (!page) throw new Error('Character Tavern returned an unexpected response');
 
-    const rawCards = Array.isArray(root.cards) ? root.cards : [];
-    const rawCount = Number(rawCards.length || 0);
-    const spicyCount = Number(root.spicyCount || 0);
-    const estimatedCardsCount = spicyCount > 0 ? Math.max(rawCount, spicyCount + 1) : rawCount;
-    const dedup = new Map();
-
-    for (const entry of rawCards) {
-        const node = entry?.cards && typeof entry.cards === 'object' ? entry.cards : entry;
-        if (!node || typeof node !== 'object') continue;
-
-        const transformed = transformCharacterTavernCard(node);
-        const path = transformed?.fullPath || transformed?.path || getCharacterTavernPath(node);
-        if (!path || dedup.has(path)) continue;
-
-        if (!transformed.creator || transformed.creator === 'Unknown') {
-            transformed.creator = username || root.username || root.displayName || 'Unknown';
-        }
-
-        transformed.sourceService = 'character_tavern_author_page';
-        dedup.set(path, transformed);
+    const failed = page.nodes.find((node) => node?.type === 'error');
+    if (failed) {
+        throw new Error(`Character Tavern error: ${failed.error?.message || failed.status || 'unknown'}`);
     }
 
-    return {
-        profile: {
-            username: root.username || username,
-            displayName: root.displayName || root.username || username,
-            avatarURL: root.avatarURL || '',
-            bannerURL: root.bannerURL || '',
-            cardsCount: estimatedCardsCount,
-            spicyCount,
-            followersCount: root.followers != null ? String(root.followers) : '',
-            messages: root.messages != null ? String(root.messages) : '',
-            chats: root.downloads != null ? String(root.downloads) : '',
-            bio: typeof root.bio === 'string' ? root.bio.trim() : '',
-            authorUserId: root.authorUserId || '',
-            isFollowing: !!root.isFollowing,
-        },
-        cards: [...dedup.values()],
-    };
+    const chunks = new Map(lines
+        .filter((line) => line?.type === 'chunk' && Array.isArray(line.data))
+        .map((line) => [line.id, line.data]));
+
+    return Object.assign({}, ...page.nodes
+        .filter((node) => Array.isArray(node?.data))
+        .map((node) => unflattenCharacterTavernData(node.data, chunks)));
+}
+
+async function fetchCharacterTavernPage(pagePath, params = null) {
+    const query = params ? `?${params}` : '';
+    const response = await characterTavernFetch(`${CT_SITE_BASE}${pagePath}/__data.json${query}`, {
+        headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) throw new Error(`Character Tavern error: ${response.status}`);
+    return parseCharacterTavernPageData(await response.text());
+}
+
+function encodeCharacterTavernPath(path) {
+    return String(path).split('/').map((part) => encodeURIComponent(part)).join('/');
+}
+
+// Without a query the site's default "best" sort only returns a short editorial list
+function getCharacterTavernSort(sort, query) {
+    if (sort === 'date_desc' || sort === 'newest') return 'newest';
+    if (sort === 'popular') return 'popular';
+    return query ? 'best' : 'popular';
 }
 
 /**
  * Search Character Tavern for cards
+ * The site always returns 30 cards per page
  * @param {Object} options - Search options
  * @returns {Promise<Array>} Array of transformed cards
  */
@@ -408,7 +292,6 @@ export async function searchCharacterTavern(options = {}) {
     const {
         query = '',
         page = 1,
-        limit = 30,
         hasLorebook,
         isOC,
         minTokens,
@@ -423,32 +306,18 @@ export async function searchCharacterTavern(options = {}) {
     try {
         const params = new URLSearchParams();
 
-        if (query) params.set('query', query);
-        params.set('limit', limit.toString());
+        params.set('query', query);
         params.set('page', page.toString());
-
+        params.set('sort', getCharacterTavernSort(sort, query));
         if (hasLorebook === true) params.set('hasLorebook', 'true');
         if (isOC === true) params.set('isOC', 'true');
         if (minTokens) params.set('minimum_tokens', minTokens.toString());
         if (maxTokens) params.set('maximum_tokens', maxTokens.toString());
         if (tags.length > 0) params.set('tags', tags.join(','));
         if (excludeTags.length > 0) params.set('exclude_tags', excludeTags.join(','));
-        if (sort) params.set('sort', sort);
 
-        const url = `${CT_API_BASE}?${params}`;
-        console.log('[CleanBotBrowser] Character Tavern API request:', url);
-
-        const response = await characterTavernFetch(url, {
-            headers: {
-                'Accept': 'application/json'
-            }
-        });
-
-        if (!response.ok) {
-            throw new Error(`Character Tavern API error: ${response.status}`);
-        }
-
-        const data = await response.json();
+        const { searchResults: data } = await fetchCharacterTavernPage('/search/cards', params);
+        if (!data) throw new Error('Character Tavern search returned no results object');
 
         // Update pagination state
         characterTavernApiState.page = data.page || 1;
@@ -473,94 +342,79 @@ export async function searchCharacterTavern(options = {}) {
     }
 }
 
+/**
+ * Get the site's current trending cards
+ * @returns {Promise<Array>} Array of transformed cards
+ */
+export async function getCharacterTavernTrending() {
+    const data = await fetchCharacterTavernPage('');
+    return (data.TrendingCharacters || []).map(transformCharacterTavernCard);
+}
+
+/**
+ * Get a full character, with alternate greetings and lorebook, in CleanBotBrowser format
+ */
 export async function getCharacterTavernCharacter(path) {
     if (!path) throw new Error('Character Tavern path is required');
 
-    const response = await characterTavernFetch(`${CT_SITE_BASE}/api/character/${path}`, {
-        headers: {
-            Accept: 'application/json',
-        },
-    });
+    const data = await fetchCharacterTavernPage(`/character/${encodeCharacterTavernPath(path)}`);
+    if (!data.character) throw new Error('Character Tavern returned no character');
 
-    if (!response.ok) {
-        throw new Error(`Character Tavern detail error: ${response.status}`);
-    }
-
-    return response.json();
+    const greetings = Array.isArray(data.alternativeGreetings) ? data.alternativeGreetings : [];
+    return {
+        ...transformCharacterTavernCard({
+            ...data.character,
+            creator: data.authorUsername || '',
+            tags: data.tags || [],
+            contentWarnings: data.contentWarnings || [],
+            alternativeFirstMessage: greetings.filter((greeting) => typeof greeting === 'string' && greeting.trim()),
+            hasLorebook: !!data.lorebook,
+        }),
+        character_book: transformCharacterTavernLorebookToCharacterBook(data.lorebook) || undefined,
+        isFullCharacterTavernCard: true,
+    };
 }
 
-export async function getCharacterTavernAlternativeGreetings(id) {
-    if (!id) return [];
-
-    const response = await characterTavernFetch(`${CT_SITE_BASE}/api/character/${id}/alternative-greetings`, {
-        headers: {
-            Accept: 'application/json',
-        },
-    });
-
-    if (!response.ok) {
-        if (response.status === 404) return [];
-        throw new Error(`Character Tavern alt greetings error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    if (Array.isArray(data)) return data;
-    if (Array.isArray(data?.alternativeGreetings)) return data.alternativeGreetings;
-    return [];
+/**
+ * Load the full definition for a card that came from search, trending or a bookmark
+ */
+export async function hydrateCharacterTavernCard(card) {
+    if (card.isFullCharacterTavernCard) return card;
+    const imagePath = String(card.avatar_url || '').match(/character-tavern\.com\/([^/?#]+\/[^/?#]+)\.png/i)?.[1];
+    const fullCard = await getCharacterTavernCharacter(getCharacterTavernPath(card) || imagePath);
+    return {
+        ...card,
+        ...fullCard,
+        sourceService: card.sourceService || fullCard.sourceService,
+    };
 }
 
 function transformCharacterTavernLorebookToCharacterBook(lorebook) {
     if (!lorebook || typeof lorebook !== 'object') return null;
 
     const rawEntries = Array.isArray(lorebook.entries) ? lorebook.entries : [];
-    if (rawEntries.length === 0) return {
-        name: lorebook.name || 'Imported Lorebook',
-        description: lorebook.description || '',
-        scanDepth: Number(lorebook.scanDepth ?? 4),
-        entries: [],
-    };
+    if (rawEntries.length === 0) return null;
 
+    // Character Card V2 lorebook format
     return {
         name: lorebook.name || 'Imported Lorebook',
         description: lorebook.description || '',
-        scanDepth: Number(lorebook.scanDepth ?? 4),
+        scan_depth: Number(lorebook.scanDepth ?? 4),
+        extensions: {},
         entries: rawEntries.map((entry, index) => ({
-            id: entry?.id || index,
-            key: Array.isArray(entry?.keys) ? entry.keys : [],
-            keysecondary: Array.isArray(entry?.secondaryKeys) ? entry.secondaryKeys : [],
+            id: index,
+            keys: Array.isArray(entry?.keys) ? entry.keys : [],
+            secondary_keys: Array.isArray(entry?.secondaryKeys) ? entry.secondaryKeys : [],
             comment: entry?.name || `Entry ${index + 1}`,
+            name: entry?.name || `Entry ${index + 1}`,
             content: entry?.content || '',
             constant: !!entry?.constant,
-            selective: entry?.constant ? false : true,
-            order: Number(entry?.insertionOrder ?? entry?.order ?? 100),
-            disable: entry?.enabled === false,
-            depth: Number(entry?.depth ?? lorebook.scanDepth ?? 4),
-            position: Number(entry?.position ?? 0),
-            role: Number(entry?.role ?? 0),
+            selective: Array.isArray(entry?.secondaryKeys) && entry.secondaryKeys.length > 0,
+            insertion_order: Number(entry?.insertionOrder ?? 100),
+            enabled: entry?.enabled !== false,
+            position: 'before_char',
+            extensions: {},
         })),
-    };
-}
-
-export async function getCharacterTavernLorebook(id) {
-    if (!id) return null;
-
-    const url = `${CT_SITE_BASE}/api/character/${id}/lorebook`;
-    const response = await characterTavernFetch(url, {
-        headers: {
-            Accept: 'application/json',
-        },
-    });
-
-    if (!response.ok) {
-        if (response.status === 404) return null;
-        throw new Error(`Character Tavern lorebook error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    if (!data || (Array.isArray(data) && data.length === 0)) return null;
-    return {
-        raw: data,
-        characterBook: transformCharacterTavernLorebookToCharacterBook(data),
     };
 }
 
@@ -569,111 +423,34 @@ export async function getCharacterTavernAuthorProfile(username) {
 
     const trimmedUsername = String(username).trim();
 
-    try {
-        const dataUrl = `${CT_SITE_BASE}/author/${encodeURIComponent(trimmedUsername)}/__data.json?x-sveltekit-invalidated=01`;
-        const dataResponse = await characterTavernFetch(dataUrl, {
-            headers: {
-                Accept: 'application/json',
-            },
-        });
+    const pagePath = `/author/${encodeURIComponent(trimmedUsername)}`;
+    const data = await fetchCharacterTavernPage(pagePath);
+    const profile = data.profile || {};
 
-        if (dataResponse.ok) {
-            const payload = await dataResponse.json();
-            const parsed = parseCharacterTavernAuthorDataPayload(payload, trimmedUsername);
-            if (parsed?.cards?.length) {
-                return parsed;
-            }
-        }
-    } catch (error) {
-        console.warn('[CleanBotBrowser] Character Tavern author data fetch failed, falling back to HTML:', error);
-    }
-
-    const response = await characterTavernFetch(`${CT_SITE_BASE}/author/${encodeURIComponent(trimmedUsername)}`, {
-        headers: {
-            Accept: 'text/html',
-        },
-    });
-
-    if (!response.ok) {
-        throw new Error(`Character Tavern author page error: ${response.status}`);
-    }
-
-    const html = await response.text();
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, 'text/html');
-    const displayName = doc.querySelector('h1')?.textContent?.trim() || trimmedUsername;
-    const bannerStyle = doc.querySelector('[style*="background-image"]')?.getAttribute('style') || '';
-    const bannerMatch = bannerStyle.match(/background-image:\s*url\(([^)]+)\)/i);
-    const avatarNode = [...doc.querySelectorAll('img')].find((img) => (img.getAttribute('alt') || '').trim() === displayName);
-    const cards = parseCharacterTavernAuthorHtml(html, trimmedUsername);
-    const fallbackCards = cards.length > 0 ? cards : parseCharacterTavernAuthorCards(doc, trimmedUsername);
-    const bioNode = [...doc.querySelectorAll('p')]
-        .find((node) => node.textContent?.trim() && node.closest('aside, section, div'));
-    const cardsCount = Number(fallbackCards.length || 0);
+    // Further pages are optional: show what loaded if one of them fails
+    const pageCount = Math.min(Number(data.pages) || 1, CT_MAX_AUTHOR_PAGES);
+    const morePages = await Promise.allSettled(Array.from({ length: pageCount - 1 }, (_, index) => (
+        fetchCharacterTavernPage(pagePath, new URLSearchParams({ page: String(index + 2) }))
+    )));
+    const rawCards = [data, ...morePages.map((result) => result.value)].flatMap((page) => page?.cards || []);
+    const cards = new Map(rawCards.map((node) => {
+        const card = transformCharacterTavernCard(node);
+        return [card.path || card.id, { ...card, sourceService: 'character_tavern_author_page' }];
+    }));
 
     return {
         profile: {
-            username: trimmedUsername,
-            displayName,
-            avatarURL: avatarNode?.getAttribute('src') || '',
-            bannerURL: bannerMatch?.[1] || '',
-            cardsCount: cardsCount || Number(parseCharacterTavernMetric(doc, 'cards')) || 0,
-            spicyCount: Number(parseCharacterTavernMetric(doc, 'spicy')) || 0,
-            followersCount: parseCharacterTavernMetric(doc, 'followers'),
-            messages: parseCharacterTavernMetric(doc, 'messages'),
-            chats: parseCharacterTavernMetric(doc, 'chats'),
-            bio: doc.querySelector('aside p.text-xs')?.textContent?.trim() || bioNode?.textContent?.trim() || '',
+            username: profile.username || trimmedUsername,
+            displayName: profile.displayName || profile.username || trimmedUsername,
+            avatarURL: profile.avatarURL || '',
+            bannerURL: profile.bannerURL || '',
+            cardsCount: Number(data.stats?.cards) || cards.size,
+            followersCount: String(data.stats?.followers ?? ''),
+            messages: String(data.stats?.messages ?? ''),
+            bio: profile.bioExcerpt || '',
         },
-        cards: fallbackCards,
+        cards: [...cards.values()],
     };
-}
-
-export async function getCharacterTavernTimeline() {
-    const followIds = await getCharacterTavernFollowIds();
-    if (!Array.isArray(followIds) || followIds.length === 0) return [];
-
-    const authorIds = [...new Set(followIds.map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 12);
-    const pageSize = 12;
-    const requests = authorIds.map(async (authorUserId) => {
-        const params = new URLSearchParams({
-            page: '1',
-            limit: String(pageSize),
-            sort: 'newest',
-            authorUserId,
-        });
-        const response = await characterTavernFetch(`${CT_API_BASE}?${params}`, {
-            headers: {
-                Accept: 'application/json',
-            },
-        }, {
-            allowPublicAuth: false,
-        });
-
-        if (!response.ok) {
-            throw new Error(`Character Tavern followed creator feed error: ${response.status}`);
-        }
-
-        const data = await response.json();
-        return Array.isArray(data?.hits) ? data.hits : [];
-    });
-
-    const results = await Promise.allSettled(requests);
-    const dedup = new Map();
-
-    for (const result of results) {
-        if (result.status !== 'fulfilled') continue;
-        for (const card of result.value) {
-            const key = card?.id || getCharacterTavernPath(card);
-            if (!key || dedup.has(key)) continue;
-            dedup.set(key, card);
-        }
-    }
-
-    return [...dedup.values()].sort((left, right) => {
-        const leftDate = Date.parse(left?.lastUpdatedAt || left?.lastUpdateAt || left?.createdAt || 0) || 0;
-        const rightDate = Date.parse(right?.lastUpdatedAt || right?.lastUpdateAt || right?.createdAt || 0) || 0;
-        return rightDate - leftDate;
-    });
 }
 
 export async function getCharacterTavernLastUsedCards() {
@@ -689,24 +466,6 @@ export async function getCharacterTavernLastUsedCards() {
 
     const data = await response.json();
     return Array.isArray(data) ? data : (Array.isArray(data?.cards) ? data.cards : []);
-}
-
-export async function getCharacterTavernFollowIds() {
-    const response = await characterTavernFetch(CT_FOLLOW_BASE, {
-        headers: {
-            Accept: 'application/json',
-        },
-    }, {
-        allowPublicAuth: false,
-        proxyChain: ['corsproxy_io', 'cors_lol'],
-    });
-
-    if (!response.ok) {
-        throw new Error(`Character Tavern follow list error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return Array.isArray(data?.follows) ? data.follows : [];
 }
 
 export async function getCharacterTavernLibraryData(section = 'imported') {
@@ -761,6 +520,7 @@ export function transformCharacterTavernCard(node) {
         desc_search: description,
         personality: node.definition_personality || node.characterPersonality || '',
         scenario: node.definition_scenario || node.characterScenario || '',
+        first_mes: node.definition_first_message || node.characterFirstMessage || '',
         first_message: node.definition_first_message || node.characterFirstMessage || '',
         mes_example: node.definition_example_messages || node.characterExampleMessages || '',
         alternate_greetings: node.alternativeFirstMessage || [],
@@ -769,8 +529,8 @@ export function transformCharacterTavernCard(node) {
         creator_notes: creatorNotes,
         created_at: normalizeCtDate(node.createdAt),
         updated_at: normalizeCtDate(node.lastUpdatedAt || node.lastUpdateAt),
-        nTokens: node.totalTokens || node.tokenTotal || 0,
-        possibleNsfw: node.isNSFW || false,
+        nTokens: node.totalTokens || node.tokenTotal || node.permanentTokens || 0,
+        possibleNsfw: !!node.isNSFW || (node.contentWarnings || node.warnings || []).length > 0,
         service: 'character_tavern',
         sourceService: 'character_tavern_live',
         isCharacterTavern: true,
