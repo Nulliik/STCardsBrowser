@@ -4,15 +4,10 @@
 
 > This is an independently maintained fork of BotBrowser. The legacy remote archive/iframe path has been removed. Third-party integrations can change or become unavailable; review the source and use the extension at your own discretion.
 
-## What's new in 1.0.4
+## What's new in 1.0.5
 
-- **Sources repaired:** Pygmalion, RisuRealm, Wyvern trending, Character Tavern, Saucepan.ai, and Sakura.fm load again. Chub is requested directly from the browser. Backyard.ai was removed because the service shut down.
-- **SillyTavern proxy fix:** proxied searches now send SillyTavern's own CSRF token, which it requires; the token is never passed to other sites.
-- **Clear errors:** a source that fails to load shows the reason and a **Try again** button instead of "0 cards found".
-- **Better Anti-Slop:** visible cards are scored by their full text, including definition and greeting length and stock AI phrases. The default threshold is now 5.
-- **4chan /aicg/ feed:** repeated cards are merged, each Chub card shows its own image, and cards missed in some posts are listed.
-- **Phone layout:** search filters are collapsed by default on small screens.
-- **New Year decorations:** a garland and light snow appear from 20 December to 10 January and can be turned off in **Settings → Display**.
+- **Update notice:** the source selection screen shows when a newer version is available, with a link to its changes.
+- **Automatic updates:** SillyTavern can now update the extension by itself after SillyTavern is updated, and includes it in its own extension update notifications if you turn them on.
 
 ## Highlights
 
@@ -55,7 +50,7 @@
 2. Reload SillyTavern.
 3. Click the card-browser icon beside the character import controls to open STCardsBrowser.
 
-To update an existing installation, use SillyTavern's extension update control, then reload the page to load the new scripts and styles.
+To update an existing installation, use SillyTavern's extension update control, then reload the page to load the new scripts and styles. To know when an update is out, STCardsBrowser reads its public version file from GitHub when you open it.
 
 ## What you can browse
 

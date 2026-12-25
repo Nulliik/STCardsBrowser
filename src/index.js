@@ -93,7 +93,7 @@ import {
 } from './services/corsProxy.js';
 
 // Extension version (from manifest.json)
-const EXTENSION_VERSION = '1.0.4';
+const EXTENSION_VERSION = '1.0.5';
 
 // Extension name and settings
 const extensionName = 'STCardsBrowser';
@@ -809,6 +809,7 @@ async function navigateToSources() {
 
     // Apply blur setting
     applyBlurSetting();
+    initUpdateChecker(menu, EXTENSION_VERSION);
 
     console.log('[CleanBotBrowser] Navigated back to sources, tab:', state.lastActiveTab);
 }
@@ -3109,10 +3110,7 @@ function createCleanBotBrowserMenu(options = {}) {
     applyBlurSetting();
 
     // Check for updates (non-blocking, shows banner if update available)
-    const updateContainer = menu.querySelector('.bot-browser-content');
-    if (updateContainer) {
-        initUpdateChecker(updateContainer, EXTENSION_VERSION);
-    }
+    initUpdateChecker(menu, EXTENSION_VERSION);
     showFavoriteCreatorPings();
 
     console.log('[CleanBotBrowser] Menu created and displayed');

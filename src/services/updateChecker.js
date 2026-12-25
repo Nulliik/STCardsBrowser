@@ -1,94 +1,77 @@
 // Extension Update Checker
-// Checks GitHub for newer versions and shows a subtle notification
+// Compares the installed version with the published manifest and shows a notice
 
-const REPO_URL = '';
+const MANIFEST_URL = 'https://raw.githubusercontent.com/Nulliik/STCardsBrowser/main/manifest.json';
+const RELEASES_URL = 'https://github.com/Nulliik/STCardsBrowser/releases/latest';
 
-// Cache update check result for session
-let updateCheckResult = null;
-let hasShownNotification = false;
+// One request per page load; a failed check is retried when the menu opens again
+let pendingCheck = null;
+let dismissed = false;
 
 /**
- * Compare semver versions
- * @param {string} current - Current version (e.g., "1.1.2")
- * @param {string} latest - Latest version (e.g., "1.2.0")
- * @returns {number} -1 if current < latest, 0 if equal, 1 if current > latest
+ * @returns {boolean} true if `latest` is a newer version than `current`
  */
-function compareVersions(current, latest) {
+export function isNewerVersion(current, latest) {
     const currentParts = current.split('.').map(Number);
     const latestParts = latest.split('.').map(Number);
 
     for (let i = 0; i < Math.max(currentParts.length, latestParts.length); i++) {
-        const curr = currentParts[i] || 0;
-        const lat = latestParts[i] || 0;
-        if (curr < lat) return -1;
-        if (curr > lat) return 1;
+        const difference = (latestParts[i] || 0) - (currentParts[i] || 0);
+        if (difference !== 0) return difference > 0;
     }
-    return 0;
+    return false;
+}
+
+async function fetchLatestVersion() {
+    const response = await fetch(MANIFEST_URL, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { version } = await response.json();
+    // The version goes into the page, so accept nothing but numbers and dots
+    if (!/^\d+(\.\d+)*$/.test(version)) throw new Error('Unexpected version format');
+    return version;
 }
 
 /**
- * Check for extension updates
- * @param {string} currentVersion - Current extension version from manifest
- * @returns {Promise<{hasUpdate: boolean, latestVersion: string|null, error: string|null}>}
+ * @param {string} currentVersion - Installed version
+ * @returns {Promise<string|null>} The newer version, or null if there is none or the check failed
  */
-export async function checkForUpdates(currentVersion) {
-    // Return cached result if available
-    if (updateCheckResult !== null) {
-        return updateCheckResult;
+export async function getAvailableUpdate(currentVersion) {
+    pendingCheck ||= fetchLatestVersion();
+    try {
+        const latestVersion = await pendingCheck;
+        return isNewerVersion(currentVersion, latestVersion) ? latestVersion : null;
+    } catch (error) {
+        pendingCheck = null;
+        console.debug('[CleanBotBrowser] Update check failed:', error);
+        return null;
     }
-
-    updateCheckResult = {
-        hasUpdate: false,
-        latestVersion: null,
-        currentVersion,
-        error: null
-    };
-    return updateCheckResult;
 }
 
 /**
- * Create and show the update banner in the CleanBotBrowser menu
- * @param {HTMLElement} container - Container to prepend the banner to
- * @param {string} currentVersion - Current version
- * @param {string} latestVersion - Latest available version
+ * Show the update notice on the source selection screen, unless it was dismissed
+ * @param {HTMLElement} menu - The STCardsBrowser menu
+ * @param {string} currentVersion - Installed version
  */
-export function showUpdateBanner(container, currentVersion, latestVersion) {
-    // Don't show if already shown or dismissed this session
-    if (hasShownNotification || document.querySelector('.bot-browser-update-banner')) {
-        return;
-    }
+export async function initUpdateChecker(menu, currentVersion) {
+    if (dismissed) return;
+    const latestVersion = await getAvailableUpdate(currentVersion);
+
+    // The user may have opened a source or closed the menu while the check was running
+    const header = menu.querySelector('.bot-browser-content > .bot-browser-header');
+    if (!latestVersion || dismissed || !header?.querySelector('.bot-browser-tabs') || menu.querySelector('.bot-browser-update-banner')) return;
 
     const banner = document.createElement('div');
     banner.className = 'bot-browser-update-banner';
     banner.innerHTML = `
         <span class="update-icon">↑</span>
-        <span class="update-text">Update available: v${currentVersion} → v${latestVersion}</span>
-        ${REPO_URL ? `<a href="${REPO_URL}" target="_blank" class="update-link">Update</a>` : ''}
-        <button class="update-dismiss" title="Dismiss">×</button>
+        <span class="update-text">Version ${latestVersion} is available (you have ${currentVersion}). Update in SillyTavern: Extensions → Manage extensions.</span>
+        <a href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer" class="update-link">What's new</a>
+        <button class="update-dismiss" title="Dismiss" aria-label="Dismiss">×</button>
     `;
-
-    // Dismiss handler
     banner.querySelector('.update-dismiss').addEventListener('click', (e) => {
         e.stopPropagation();
+        dismissed = true;
         banner.remove();
-        hasShownNotification = true;
     });
-
-    // Insert at the top of the container
-    container.insertBefore(banner, container.firstChild);
-}
-
-/**
- * Initialize update checker - call this when CleanBotBrowser menu opens
- * @param {HTMLElement} menuContainer - The CleanBotBrowser menu container
- * @param {string} currentVersion - Current extension version
- */
-export async function initUpdateChecker(menuContainer, currentVersion) {
-    if (hasShownNotification) return;
-
-    const result = await checkForUpdates(currentVersion);
-
-    if (result.hasUpdate && result.latestVersion) {
-        showUpdateBanner(menuContainer, currentVersion, result.latestVersion);
-    }
+    header.after(banner);
 }

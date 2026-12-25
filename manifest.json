@@ -6,7 +6,8 @@
     "js": "src/index.js",
     "css": "src/styles/main.css",
     "author": "",
-    "version": "1.0.4",
+    "version": "1.0.5",
+    "auto_update": true,
     "homePage": "https://github.com/Nulliik/STCardsBrowser",
     "description": "A full-screen SillyTavern browser for character cards, lorebooks, collections, trends, and your local library."
 }
