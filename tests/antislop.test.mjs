@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 const source = await readFile(new URL('../src/services/antiSlop.js', import.meta.url), 'utf8');
-const { annotateAntiSlop, antiSlopDefaults, rememberLoadedCard, scoreAntiSlop } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const { annotateAntiSlop, antiSlopDefaults, migrateAntiSlopSettings, rememberLoadedCard, scoreAntiSlop } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const preview = { id: 'maker/hero', name: 'Hero', creator: 'maker', service: 'character_tavern', tagline: 'Short line' };
 
@@ -49,4 +49,29 @@ test('Anti-Slop asks for the full card once, and never for sites that hide it', 
     assert.equal(needsFullCard(preview), false);
     assert.equal(needsFullCard({ ...preview, id: 'x', service: 'saucepan' }), false);
     assert.equal(needsFullCard({ ...preview, id: 'x', service: 'mlpchag' }), false);
+});
+
+test('Anti-Slop judges the text of a loaded card', () => {
+    const words = (count) => Array.from({ length: count }, (_, i) => `word${i}`).join(' ');
+    const card = { ...preview, definitionLoaded: true, tags: ['a', 'b', 'c'] };
+    const good = scoreAntiSlop({ ...card, description: words(600), first_mes: words(200) }, antiSlopDefaults);
+    const thin = scoreAntiSlop({ ...card, description: words(40), first_mes: 'Hi there!' }, antiSlopDefaults);
+    assert.ok(good.score < 0);
+    assert.ok(good.positiveSignals.includes('Detailed definition'));
+    assert.equal(thin.flagged, true);
+    assert.ok(thin.warningReasons.includes('Almost no character definition'));
+
+    const japanese = scoreAntiSlop({ ...card, description: '\u5f7c\u5973'.repeat(500), first_mes: '\u5f7c\u5973'.repeat(150) }, antiSlopDefaults);
+    assert.ok(japanese.positiveSignals.includes('Detailed definition'));
+    assert.equal(scoreAntiSlop({ ...card, service: 'spicychat', definitionVisible: false }, antiSlopDefaults).preview, true);
+});
+
+test('Anti-Slop settings move to the new defaults once and keep user values', () => {
+    const settings = { antiSlopThreshold: 10, antiSlopMissingExamplesScore: 7 };
+    assert.equal(migrateAntiSlopSettings(settings), true);
+    assert.equal(settings.antiSlopThreshold, 5);
+    assert.equal(settings.antiSlopMissingExamplesScore, 7);
+    settings.antiSlopThreshold = 10;
+    assert.equal(migrateAntiSlopSettings(settings), false);
+    assert.equal(settings.antiSlopThreshold, 10);
 });

@@ -80,7 +80,7 @@ import {
     fetchSakuraFavorites, fetchCrushonLikes
 } from './services/authManager.js';
 import { loadFavoriteCreatorsFeed, checkFavoriteCreatorUpdates } from './services/favoriteCreators.js';
-import { antiSlopDefaults } from './services/antiSlop.js';
+import { antiSlopDefaults, migrateAntiSlopSettings } from './services/antiSlop.js';
 import {
     buildProxyUrl,
     CORS_PROXY_SETTING_DEFINITIONS,
@@ -344,6 +344,8 @@ function loadSettings() {
     if (!extension_settings[extensionName]) {
         extension_settings[extensionName] = {};
     }
+
+    if (migrateAntiSlopSettings(extension_settings[extensionName])) saveSettingsDebounced();
 
     // Apply default settings
     for (const key of Object.keys(defaultSettings)) {

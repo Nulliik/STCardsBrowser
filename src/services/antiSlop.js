@@ -30,7 +30,7 @@ const TEXT_KEYS = [
 export const antiSlopDefaults = {
     antiSlopEnabled: false,
     antiSlopMode: 'dim',
-    antiSlopThreshold: 10,
+    antiSlopThreshold: 5,
     antiSlopUseSourcePresets: true,
     antiSlopPresetWeight: 1,
     antiSlopShowBadges: true,
@@ -48,7 +48,7 @@ export const antiSlopDefaults = {
     antiSlopAnonymousCreatorScore: 4,
     antiSlopDisposableCreatorScore: 3,
     antiSlopMissingGreetingScore: 4,
-    antiSlopMissingExamplesScore: 2,
+    antiSlopMissingExamplesScore: 1,
     antiSlopMinExampleTokens: 80,
     antiSlopLowExampleScore: 2,
     antiSlopLongNameLength: 60,
@@ -67,6 +67,56 @@ export const antiSlopDefaults = {
     antiSlopPopularFavoritesBonus: 2,
     antiSlopTagRules: '',
 };
+
+// Defaults replaced by the second version of the scoring
+const OLD_DEFAULTS = { antiSlopThreshold: 10, antiSlopMissingExamplesScore: 2 };
+const SCORING_VERSION = 2;
+
+// Move saved settings to the current scoring, keeping values the user changed
+export function migrateAntiSlopSettings(settings) {
+    if (settings.antiSlopScoringVersion >= SCORING_VERSION) return false;
+    for (const [key, oldValue] of Object.entries(OLD_DEFAULTS)) {
+        if (settings[key] === undefined || Number(settings[key]) === oldValue) settings[key] = antiSlopDefaults[key];
+    }
+    settings.antiSlopScoringVersion = SCORING_VERSION;
+    return true;
+}
+
+// Phrases that pile up in unedited AI-written cards. One or two of them mean nothing.
+const AI_PHRASES = [
+    /shivers? (?:down|up|through)/, /barely above a whisper/, /testament to/, /tapestry/, /palpable/, /can't help but/,
+    /mischievous/, /\bglint/, /\bsparkl/, /mix(?:ture)? of/, /unspoken/, /air (?:is|was) thick|hung (?:thick|heavy)/,
+    /predatory/, /ministrations/, /stark contrast/, /ethereal/, /porcelain/, /symphony/, /kaleidoscope/, /\bozone\b/,
+    /breath (?:hitch|catch)/, /unwavering/, /a sense of/, /enigmatic/, /captivating/, /\bbeacon\b/, /\borbs\b/,
+];
+
+function countWords(text) {
+    const value = String(text || '');
+    // Chinese and Japanese have no spaces between words; a word is about two characters.
+    const dense = value.match(/[\u3040-\u30ff\u3400-\u9fff]/g)?.length || 0;
+    const spaced = value.replace(/[\u3040-\u30ff\u3400-\u9fff]/g, ' ').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length || 0;
+    return spaced + Math.round(dense / 2);
+}
+
+// Judge the text the model will actually read
+function textAdjustments(definition, greeting) {
+    const adjustments = [];
+    const words = countWords(definition);
+    const greetingWords = countWords(greeting);
+
+    if (words < 80) adjustments.push({ score: 5, reason: 'Almost no character definition' });
+    else if (words < 200) adjustments.push({ score: 3, reason: 'Thin character definition' });
+    else if (words >= 400 && words <= 6000) adjustments.push({ score: -2, reason: 'Detailed definition' });
+
+    if (greetingWords > 0 && greetingWords < 15) adjustments.push({ score: 4, reason: 'Placeholder first message' });
+    else if (greetingWords > 0 && greetingWords < 50) adjustments.push({ score: 2, reason: 'Short first message' });
+    else if (greetingWords >= 120) adjustments.push({ score: -1, reason: 'Developed first message' });
+
+    const text = `${definition}\n${greeting}`.toLowerCase().replaceAll('’', "'");
+    const phrases = AI_PHRASES.filter(phrase => phrase.test(text)).length;
+    if (phrases >= 3 && phrases / (words + greetingWords) >= 0.002) adjustments.push({ score: 2, reason: 'Stock AI phrases' });
+    return adjustments;
+}
 
 function normalizeText(value) {
     return String(value || '')
@@ -134,7 +184,7 @@ function boolish(value) {
 function roughTokenCount(text) {
     const clean = String(text || '').trim();
     if (!clean) return 0;
-    return Math.max(1, Math.round(clean.split(/\s+/).filter(Boolean).length * 0.75));
+    return Math.max(1, Math.round(countWords(clean) * 1.35));
 }
 
 function normalizeServiceName(value) {
@@ -294,7 +344,8 @@ function matchesService(card, services) {
 }
 
 function isPreviewCard(card) {
-    if (matchesService(card, HIDDEN_DEFINITION_SERVICES)) return true;
+    // SpicyChat creators can hide the definition of a card.
+    if (card.definitionVisible === false || matchesService(card, HIDDEN_DEFINITION_SERVICES)) return true;
     return !card.definitionLoaded && (!!card.chunk || matchesService(card, PREVIEW_SERVICES));
 }
 
@@ -510,6 +561,11 @@ export function scoreAntiSlop(card, settings = {}) {
         raw.systemRole,
         raw.system_role,
     ]).join('\n\n');
+    const definition = uniqueTexts([
+        card.description, raw.description, card.personality, raw.personality, raw.persona, raw.appearance,
+        card.scenario, raw.scenario, raw.instruction, raw.instructions, card.systemPrompt, raw.system_prompt,
+        raw.systemRole, raw.system_role,
+    ]).join('\n\n');
     const normalizedSearchText = normalizeText([
         card.name,
         creator,
@@ -558,6 +614,8 @@ export function scoreAntiSlop(card, settings = {}) {
     const hasAltGreetings = altGreetings.length > 0 || boolish(raw.has_alternate_greetings ?? raw.hasAlternateGreetings) || numberFrom(raw.alternate_greetings_count, raw.alternateGreetingsCount) > 0 || normalizedTags.has('multiple greetings');
     const hasGreeting = firstMessage.length > 0 || hasAltGreetings || boolish(raw.has_first_message ?? raw.hasFirstMessage) || numberFrom(raw.greeting_char_count, raw.greetingLength, raw.greeting_length, raw.first_mes_token_count, raw.first_message_token_count) > 0;
     const lorebook = hasLorebook(card, raw);
+    // A lorebook on its own has no character text to judge
+    const lorebookOnly = lorebook && (boolish(raw.isLorebook) || !firstMessage);
     // Data missing from a preview is unknown, not absent, so it adds no risk.
     const partialDefinition = preview || isPartialDefinition(raw);
     const ratingsHidden = !!(raw.ratingsDisabled ?? raw.ratings_disabled ?? raw.disable_ratings ?? raw.disableRatings ?? raw.rating_disabled ?? raw.hide_ratings ?? false);
@@ -591,7 +649,9 @@ export function scoreAntiSlop(card, settings = {}) {
         score += settings.antiSlopFewTagsScore;
         reasons.push('Thin tagging');
     }
-    if ((preview || !partialDefinition) && tokenCount > 0 && tokenCount < settings.antiSlopMinTokens) {
+    // Some sites count only part of the card, so trust the loaded text if it is longer.
+    const fullTokenCount = preview ? tokenCount : Math.max(tokenCount, inferredTokenCount);
+    if ((preview || !partialDefinition) && tokenCount > 0 && fullTokenCount < settings.antiSlopMinTokens) {
         score += settings.antiSlopLowTokenScore;
         reasons.push('Low token count');
     }
@@ -659,7 +719,9 @@ export function scoreAntiSlop(card, settings = {}) {
         reasons.push('Strong engagement');
     }
 
-    for (const adjustment of sourcePresetAdjustments(card, settings)) {
+    const adjustments = sourcePresetAdjustments(card, settings);
+    if (!partialDefinition && !lorebookOnly) adjustments.unshift(...textAdjustments(definition, firstMessage));
+    for (const adjustment of adjustments) {
         score += adjustment.score;
         reasons.push(adjustment.reason);
         if (adjustment.score < 0) positives.add(adjustment.reason);
