@@ -2,6 +2,8 @@ import { Fuse } from '../../../../../../lib.js';
 import { debounce, escapeHTML } from '../utils/utils.js';
 import { createBrowserHeader, createCardGrid, createCardHTML, createBottomActions, createBulkActionBar } from './templates/templates.js';
 import { getAllTags, getAllCreators, filterCards, sortCards, deduplicateCards, validateCardImages } from '../services/cards.js';
+import { checkVisibleCards } from './antiSlopCheck.js';
+import { loadFullCard } from './modals/detail.js';
 import { loadPersistentSearch, savePersistentSearch, loadSearchCollapsed, saveSearchCollapsed } from '../storage/storage.js';
 import {
     loadMoreChubCards, loadMoreChubLorebooks, getChubApiState, getChubLorebooksApiState, resetChubApiState, loadServiceIndex,
@@ -3080,6 +3082,14 @@ function renderPage(state, menuContent, showCardDetailFunc, extensionName, exten
 
     // Set grid content
     gridContainer.innerHTML = cardsHTML + paginationHTML;
+
+    checkVisibleCards({
+        gridContainer,
+        cards: pageCards,
+        settings: extension_settings[extensionName] || {},
+        loadFullCard,
+        onHidden: () => updateAntiSlopHiddenCount(state, menuContent, extensionName, extension_settings),
+    });
 
     // Attach card click listeners
     gridContainer.querySelectorAll('.bot-browser-card-thumbnail').forEach(cardEl => {

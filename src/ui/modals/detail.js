@@ -1,7 +1,6 @@
 import { loadCardChunk } from '../../services/cache.js';
 import { annotateAntiSlop, rememberLoadedCard, shouldScoreAntiSlop } from '../../services/antiSlop.js';
-import { labelAntiSlop } from '../../services/cards.js';
-import { createAntiSlopBadgeHTML } from '../templates/templates.js';
+import { updateGridAntiSlopLabel } from '../antiSlopCheck.js';
 import { addToRecentlyViewed, isBookmarked, addBookmark, removeBookmark, isFavoriteCreator, toggleFavoriteCreator } from '../../storage/storage.js';
 import { buildDetailModalHTML } from '../templates/detailModal.js';
 import { prepareCardDataForModal } from '../../data/cardPreparation.js';
@@ -129,19 +128,7 @@ export async function showCardDetail(card, extensionName, extension_settings, st
     }
 }
 
-// Replace the preview's label in the grid once the full card has been scored
-function updateGridAntiSlopLabel(card, settings) {
-    if (!card.id) return;
-    const labeled = labelAntiSlop(card, settings);
-    document.querySelectorAll(`.bot-browser-card-thumbnail[data-card-id="${CSS.escape(String(card.id))}"]`).forEach(tile => {
-        tile.querySelector('.bot-browser-anti-slop-badge')?.remove();
-        tile.querySelector('.bot-browser-card-image')?.insertAdjacentHTML('beforebegin', createAntiSlopBadgeHTML(labeled));
-        tile.classList.toggle('anti-slop-flagged', !!labeled.antiSlopFlagged);
-        tile.classList.toggle('anti-slop-dimmed', !!labeled.antiSlopFlagged);
-    });
-}
-
-async function loadFullCard(card) {
+export async function loadFullCard(card) {
     let fullCard = card;
     const chunkService = card.sourceService || card.service;
 

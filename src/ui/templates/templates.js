@@ -12,11 +12,16 @@ export function createCardGrid(cards, initialBatchSize = 50, startIndex = 0) {
 
 export function createAntiSlopBadgeHTML(card) {
     const antiSlopScore = typeof card.antiSlopScore === 'number' ? card.antiSlopScore : null;
+    if (antiSlopScore !== null && card.antiSlopPreview && !card.antiSlopFlagged) {
+        // A preview score is not a verdict, so do not present it as one.
+        return card.antiSlopPending
+            ? '<div class="bot-browser-anti-slop-badge pending" title="Loading the full card to score it"><i class="fa-solid fa-spinner fa-spin"></i><span>AS</span></div>'
+            : '<div class="bot-browser-anti-slop-badge unknown" title="The source did not provide the full card, so it cannot be scored"><i class="fa-solid fa-circle-question"></i><span>AS ?</span></div>';
+    }
     const antiSlopReasons = [
         ...(Array.isArray(card.antiSlopReasons) ? card.antiSlopReasons : []),
         ...(Array.isArray(card.antiSlopMatchedRules) ? card.antiSlopMatchedRules : []),
     ];
-    const previewNote = card.antiSlopPreview ? ' (full definition not loaded)' : '';
     const antiSlopTitle = antiSlopReasons.length > 0
         ? `Anti-Slop score ${antiSlopScore >= 0 ? '+' : ''}${antiSlopScore}: ${antiSlopReasons.join('; ')}`
         : `Anti-Slop score ${antiSlopScore >= 0 ? '+' : ''}${antiSlopScore}`;
@@ -24,7 +29,7 @@ export function createAntiSlopBadgeHTML(card) {
     const antiSlopLabel = card.antiSlopFlagged ? 'Review' : antiSlopScore < 0 ? 'Clear' : 'Neutral';
     const antiSlopIcon = card.antiSlopFlagged ? 'fa-triangle-exclamation' : antiSlopScore < 0 ? 'fa-shield-halved' : 'fa-circle-info';
     return antiSlopScore !== null
-        ? `<div class="bot-browser-anti-slop-badge ${antiSlopState}" title="${escapeHTML(antiSlopTitle + previewNote)}"><i class="fa-solid ${antiSlopIcon}"></i><span>AS ${antiSlopLabel}</span></div>`
+        ? `<div class="bot-browser-anti-slop-badge ${antiSlopState}" title="${escapeHTML(antiSlopTitle)}"><i class="fa-solid ${antiSlopIcon}"></i><span>${antiSlopLabel} ${antiSlopScore > 0 ? '+' : ''}${antiSlopScore}</span></div>`
         : '';
 }
 

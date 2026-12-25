@@ -284,8 +284,10 @@ const PREVIEW_SERVICES = new Set([
 ]);
 // These sites do not return the definition even for a single card.
 const HIDDEN_DEFINITION_SERVICES = new Set(['risuai_realm', 'saucepan']);
-const LOADED_CARD_LIMIT = 300;
+const LOADED_CARD_LIMIT = 600;
+const UNAVAILABLE_RETRY_MS = 5 * 60 * 1000;
 const loadedCards = new Map();
+const unavailableCards = new Map();
 
 function matchesService(card, services) {
     return getServiceNames(card).some(name => services.has(name.replace(/_trending$/, '')));
@@ -304,9 +306,23 @@ function getLoadedCardKey(card) {
 export function rememberLoadedCard(card, fullCard) {
     const key = getLoadedCardKey(card);
     if (!key || !fullCard?.definitionLoaded) return;
+    unavailableCards.delete(key);
     loadedCards.delete(key);
     loadedCards.set(key, fullCard);
     if (loadedCards.size > LOADED_CARD_LIMIT) loadedCards.delete(loadedCards.keys().next().value);
+}
+
+// Do not ask for a card again right after its definition failed to load
+export function markCardUnavailable(card) {
+    unavailableCards.set(getLoadedCardKey(card), Date.now());
+}
+
+// True while the card can only be scored fairly after loading its full definition
+export function needsFullCard(card) {
+    const key = getLoadedCardKey(card);
+    if (!key || card.isLorebook || loadedCards.has(key)) return false;
+    if (Date.now() - (unavailableCards.get(key) || 0) < UNAVAILABLE_RETRY_MS) return false;
+    return isPreviewCard(card) && !matchesService(card, HIDDEN_DEFINITION_SERVICES);
 }
 
 function isPartialDefinition(raw) {
@@ -686,6 +702,7 @@ export function annotateAntiSlop(card, settings = {}) {
     return {
         ...card,
         antiSlopPreview: result.preview,
+        antiSlopPending: needsFullCard(card),
         antiSlopScore: result.score,
         antiSlopReasons: result.reasons,
         antiSlopWarningReasons: result.warningReasons,

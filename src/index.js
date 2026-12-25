@@ -2336,7 +2336,7 @@ function showSettingsModal() {
                                 <input type="checkbox" id="bb-setting-anti-slop-badges" ${settings.antiSlopShowBadges ? 'checked' : ''}>
                                 <span>Show Anti-Slop Badges</span>
                             </label>
-                            <small>Shows Clear, Review, or Neutral status on cards. The numeric AS risk is available in the card details and on hover.</small>
+                            <small>Shows Clear, Neutral, or Review with the AS risk on each card. Visible cards are loaded in the background to score them; a question mark means the source did not provide the full card.</small>
                         </div>
 
                         <div class="bb-setting-group">

@@ -41,3 +41,12 @@ test('Anti-Slop lists signals that lower the risk as positive', () => {
     assert.deepEqual(result.positiveSignals, ['Chub strong ratings', 'Good name']);
     assert.deepEqual(result.warningReasons, []);
 });
+
+test('Anti-Slop asks for the full card once, and never for sites that hide it', async () => {
+    const { markCardUnavailable, needsFullCard } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}#check`);
+    assert.equal(needsFullCard(preview), true);
+    markCardUnavailable(preview);
+    assert.equal(needsFullCard(preview), false);
+    assert.equal(needsFullCard({ ...preview, id: 'x', service: 'saucepan' }), false);
+    assert.equal(needsFullCard({ ...preview, id: 'x', service: 'mlpchag' }), false);
+});
